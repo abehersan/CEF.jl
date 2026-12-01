@@ -2,7 +2,7 @@
 
 julia_version = "1.13.2"
 manifest_format = "2.1"
-project_hash = "b3cb627821cc4dfd89cd38a6d651adebca8e670d"
+project_hash = "d155e755edc5a854dc55cf05243b00405f92b804"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
@@ -13,7 +13,7 @@ uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 version = "1.11.0"
 
 [[deps.CEF]]
-deps = ["DataFrames", "DataFramesMeta", "LinearAlgebra", "Printf", "StaticArrays", "Statistics", "Trapz"]
+deps = ["DataFrames", "DataFramesMeta", "LinearAlgebra", "Printf", "StaticArrays", "Statistics"]
 path = "."
 uuid = "a0ebe571-4eea-4bd0-90ac-e9ca257b9c48"
 version = "0.2.0-DEV"
@@ -332,12 +332,6 @@ git-tree-sha1 = "a94d9bdda1b7bed0046cea645639ab3f62196fac"
 registries = "General"
 uuid = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
 version = "1.14.0"
-
-[[deps.Trapz]]
-git-tree-sha1 = "79eb0ed763084a3e7de81fe1838379ac6a23b6a0"
-registries = "General"
-uuid = "592b5752-818d-11e9-1e9a-2b8ca4a44cd1"
-version = "2.0.3"
 
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
