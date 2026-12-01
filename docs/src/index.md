@@ -37,7 +37,7 @@ df = cef_table(T = range(1, 300, 300))
 cef_susceptibility_powder!(yb, blm, df)   # adds column :CHI_CALC
 
 df = cef_table(B = range(0, 12, 100), direction = [1, 1, 1], T = 2.0)
-cef_magneticmoment_crystal!(yb, blm, df)  # adds column :M_CALC
+cef_magneticmoment_crystal!(yb, blm, df)  # adds :M_CALC (along B) and :Mx_CALC, :My_CALC, :Mz_CALC
 ```
 
 Most calculation routines follow the same pattern: they take an ion, a table of

@@ -22,17 +22,19 @@ end
 
 
 """
-    mag_entropy(C::Vector{Float64}, T::Vector{Float64}) -> Vector{Float64}
+    mag_entropy(E::Vector{Float64}, T::Real) -> Float64
 
-Entropy ``S(T) = \\int_{T_0}^{T} C/T'\\,dT'`` by trapezoidal integration, starting
-from the first temperature in `T` (so ``S(T_0) = 0``).
+Entropy per ion in units of ``k_B`` from the partition function,
+``S/k_B = \\ln Z + \\langle E\\rangle/k_BT`` with energies measured from the
+ground state. At ``T = 0`` it is ``\\ln g_0``, the degeneracy of the ground level.
 """
-function mag_entropy(HC::Vector{Float64}, T::Vector{Float64})::Vector{Float64}
-    S = similar(HC)
-    @views @inbounds for i in eachindex(T)
-        S[i] = trapz(T[1:i], HC[1:i] ./ T[1:i])
-    end
-    return S
+function mag_entropy(Ep::Vector{Float64}, T::Real)::Float64
+    E0 = minimum(Ep)
+    isapprox(T, 0.0, atol=PREC) && return log(count(e -> e - E0 < PREC, Ep))
+    x = (Ep .- E0) ./ (kB*T)
+    w = exp.(-x)
+    Z = sum(w)
+    return log(Z) + sum(x .* w)/Z
 end
 
 
@@ -44,10 +46,12 @@ Compute the crystal-field (Schottky) heat capacity and magnetic entropy at the
 temperatures in column `dfcalc.T` (K) and store them in new columns
 `HC_CALC` and `SM_CALC` (J K⁻¹ mol⁻¹ for `units=:SI`, the only option).
 
-`T` must be sorted ascending and should start close to zero, since the entropy
-is integrated from the first temperature. The result is therefore
-``S(T) - S(T_0)``: the ``R\\ln g_0`` entropy of a ``g_0``-fold degenerate ground
-state (e.g. ``R\\ln 2`` for a Kramers doublet) is not included.
+Both are evaluated independently at each temperature from the level scheme, the
+entropy as ``S = R(\\ln Z + \\langle E\\rangle/k_BT)`` (see [`CEF.mag_entropy`](@ref)).
+It is therefore the absolute entropy of the ``2J+1`` multiplet: it tends to
+``R\\ln g_0`` for ``T\\to 0`` (``R\\ln 2`` for a Kramers doublet in zero field) and to
+``R\\ln(2J+1)`` at high temperature, and the temperatures need not be sorted or
+start near zero.
 
 # Inputs
 - Column `T` (K), required; build it with e.g. `cef_table(T=range(0.1, 300, 3000))`.
@@ -62,7 +66,8 @@ yb  = single_ion("Yb3+")
 blm = blm_dframe(Dict("B20" => 0.5, "B40" => 1e-3))
 df  = cef_table(T = range(0.5, 300, 600))
 cef_entropy!(yb, blm, df)
-df.SM_CALC[end]         # → R ln 4: R ln 8 minus the R ln 2 of the ground doublet
+df.SM_CALC[1]           # ≈ R ln 2 (Kramers ground doublet)
+df.SM_CALC[end]         # → R ln 8 at high temperature
 ```
 """
 function cef_entropy!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
@@ -93,10 +98,9 @@ end
 
 function _write_entropy!(dfcalc, E, unit_factor)
     Ts = Float64.(dfcalc[!, :T])
-    issorted(Ts) || throw(ArgumentError("The `T` column must be sorted in ascending order (the entropy is integrated over T)."))
-    HC = [mag_heatcap(E, t)*unit_factor for t in Ts]
-    dfcalc[!, :HC_CALC] = HC
-    dfcalc[!, :SM_CALC] = mag_entropy(HC, Ts)
+    any(<(0), Ts) && throw(ArgumentError("The `T` column must not contain negative temperatures."))
+    dfcalc[!, :HC_CALC] = [mag_heatcap(E, t)*unit_factor for t in Ts]
+    dfcalc[!, :SM_CALC] = [mag_entropy(E, t)*unit_factor for t in Ts]
     return nothing
 end
 
@@ -110,7 +114,8 @@ Like [`cef_entropy!`](@ref) but only the crystal-field levels with indices
 to the partition function. With `levels = 1:Int(2J+1)` the result equals that of
 [`cef_entropy!`](@ref). Useful e.g. to isolate the Schottky anomaly of the
 lowest doublets, or to model a ground multiplet that is truncated in the
-experimental temperature range.
+experimental temperature range. The entropy then tends to ``R\\ln`` of the
+number of selected levels at high temperature.
 """
 function cef_entropy_speclevels!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
                                  B::Union{AbstractVector{<:Real},Nothing}=nothing, levels::AbstractVector{<:Integer}=1:4,

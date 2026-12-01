@@ -268,17 +268,38 @@ end
         @test sum(population_factor(E, 30.0)) ≈ 1.0
         @test partition_function(E, 0.0) == 1.0
 
+        R = CEF.Rg
         df = DataFrame(T=collect(range(0.05, 2000.0, 20000)))
         cef_entropy!(yb, blm, df)
-        # S is integrated from T0 ≈ 0, where the Kramers ground doublet already
-        # carries R ln 2: S(∞) - S(T0) = R ln(8/2)
-        @test df.SM_CALC[end] ≈ CEF.Rg * log(8 / 2) rtol = 1e-2
+        # absolute entropy: R ln 2 of the Kramers ground doublet at low T, R ln(2J+1) at high T
+        @test df.SM_CALC[1] ≈ R * log(2) rtol = 1e-8
+        @test df.SM_CALC[end] ≈ R * log(8) rtol = 1e-2
+        @test all(diff(df.SM_CALC) .>= -1e-10)                      # S increases with T
+        # thermodynamic consistency: S(T2) - S(T1) = ∫ C/T dT
+        i1, i2 = 100, 5000
+        CT = df.HC_CALC ./ df.T
+        integral = sum((CT[i] + CT[i+1]) / 2 * (df.T[i+1] - df.T[i]) for i in i1:i2-1)
+        @test df.SM_CALC[i2] - df.SM_CALC[i1] ≈ integral rtol = 1e-4
+        # T = 0 and unsorted temperatures are allowed
+        d0 = DataFrame(T=[300.0, 0.0, 10.0])
+        cef_entropy!(yb, blm, d0)
+        @test d0.SM_CALC[2] ≈ R * log(2)
+        @test d0.HC_CALC[2] == 0.0
+        @test d0.SM_CALC[[1, 3]] ≈ df.SM_CALC[[argmin(abs.(df.T .- t)) for t in (300.0, 10.0)]] rtol = 1e-3
+        @test_throws ArgumentError cef_entropy!(yb, blm, DataFrame(T=[-1.0, 1.0]))
+        # a field lifts the Kramers degeneracy: S → 0 as T → 0
+        dB = DataFrame(T=[0.0, 0.01])
+        cef_entropy!(yb, blm, dB; B=[0, 0, 2.0])
+        @test dB.SM_CALC[1] == 0.0
+        @test dB.SM_CALC[2] < 1e-6 * R
 
         df2 = DataFrame(T=df.T)
         cef_entropy_speclevels!(yb, blm, df2; levels=1:8)
         @test df2.HC_CALC ≈ df.HC_CALC
+        @test df2.SM_CALC ≈ df.SM_CALC
         cef_entropy_speclevels!(yb, blm, df2; levels=1:4)   # two lowest Kramers doublets
-        @test df2.SM_CALC[end] ≈ CEF.Rg * log(4 / 2) rtol = 1e-2
+        @test df2.SM_CALC[1] ≈ R * log(2) rtol = 1e-8
+        @test df2.SM_CALC[end] ≈ R * log(4) rtol = 1e-2
         @test_throws ArgumentError cef_entropy_speclevels!(yb, blm, df2; levels=1:9)
     end
 
@@ -324,6 +345,32 @@ end
             mean3 .+= dc.M_CALC ./ 3
         end
         @test m0 ≈ mean3
+
+        # Crystal magnetization: M_CALC is the component along the field
+        dm = cef_table(B=-3.0:1.0:3.0, direction=[1, 2, -1], T=2.0)
+        cef_magneticmoment_crystal!(yb, blm, dm)
+        nhat = [1, 2, -1] ./ sqrt(6)
+        @test dm.M_CALC ≈ [dot([r.Mx_CALC, r.My_CALC, r.Mz_CALC], nhat) for r in eachrow(dm)]
+        @test dm.M_CALC ≈ -reverse(dm.M_CALC) atol = 1e-12               # odd in B along a fixed direction
+        @test dm.M_CALC[dm.B .== 0.0] == [0.0]
+        @test all(dm.M_CALC[dm.B .> 0] .> 0)
+        # without a B column the direction is B/|B| (always positive projection)
+        dn = select(dm, Not(:B))
+        cef_magneticmoment_crystal!(yb, blm, dn)
+        @test dn.M_CALC ≈ abs.(dm.M_CALC)
+        @test dn.Mx_CALC ≈ dm.Mx_CALC
+        bad = DataFrame(B=[1.0], Bx=[2.0], By=[0.0], Bz=[0.0], T=[2.0])
+        @test_throws "is not the magnitude of the field" cef_magneticmoment_crystal!(yb, blm, bad)
+
+        # hexagonal symmetry: the in-plane longitudinal moment is isotropic at low field
+        hex = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5, "B60" => 6.412e-7, "B66" => -8.324e-6))
+        mpar = map(range(0, 2pi, 25)) do a
+            d = cef_table(B=1.0, direction=[cos(a), sin(a), 0], T=2.0)
+            cef_magneticmoment_crystal!(yb, hex, d)
+            (d.M_CALC[1], hypot(d.Mx_CALC[1], d.My_CALC[1], d.Mz_CALC[1]))
+        end
+        @test maximum(first.(mpar)) - minimum(first.(mpar)) < 1e-6 * maximum(first.(mpar))
+        @test all(m -> m[1] ≈ m[2], mpar)                                # M parallel to an in-plane B
 
         # Susceptibility: field keyword or per-row field columns
         s1 = cef_table(T=1:5:200, B=0.1, direction=[1, 1, 0])

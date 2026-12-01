@@ -21,9 +21,18 @@ end
     cef_magneticmoment_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; T=nothing, NJ=0.0, units=:ATOMIC, method=:O, mode=real)
     cef_magneticmoment_crystal!(pcm::local_env, dfcalc::DataFrame; kwargs...)
 
-Single-crystal magnetization ``M = g_J\\langle \\mathbf{J}\\rangle_T`` for each
-row of `dfcalc`. The result (sum of the ``x, y, z`` components) is written to a
-new column `M_CALC`.
+Single-crystal magnetization ``\\mathbf{M} = g_J\\langle \\mathbf{J}\\rangle_T`` for each
+row of `dfcalc`. New columns:
+
+- `M_CALC`: the longitudinal moment ``\\mathbf{M}\\cdot\\hat{\\mathbf{n}}``, i.e. the
+  component along the field, as measured by a magnetometer;
+- `Mx_CALC`, `My_CALC`, `Mz_CALC`: the Cartesian components of ``\\mathbf{M}``.
+
+The direction ``\\hat{\\mathbf{n}}`` is ``(B_x, B_y, B_z)/B`` when the table has a
+`B` column (as built by [`cef_table`](@ref)), so a field sweep from negative to
+positive `B` along a fixed `direction` gives an odd curve ``M(B)``. Without a `B`
+column, ``\\hat{\\mathbf{n}} = \\mathbf{B}/|\\mathbf{B}|``. Rows with zero field get
+`M_CALC = 0`.
 
 # Inputs
 - Columns `Bx`, `By`, `Bz`: applied field (Tesla), required.
@@ -56,7 +65,10 @@ function cef_magneticmoment_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc:
     unit_factor = mag_units(units)
     require_columns(dfcalc, (:Bx, :By, :Bz), fname; example=example)
     Ts = colvar(dfcalc, :T, T, fname; example=example)
-    M = Vector{Float64}(undef, nrow(dfcalc))
+    hasB = hasproperty(dfcalc, :B)
+    n = nrow(dfcalc)
+    M = Vector{Float64}(undef, n)
+    Mxyz = Matrix{Float64}(undef, n, 3)
     for (i, r) in enumerate(eachrow(dfcalc))
         extfield = Float64[r.Bx, r.By, r.Bz]
         mu = thermal_moment(ion, cefparams, extfield, Ts[i]; method=method, mode=mode)
@@ -64,10 +76,28 @@ function cef_magneticmoment_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc:
             beff = extfield .+ (NJ/(ion.gj*muB)^2) .* mu      # molecular field
             mu = thermal_moment(ion, cefparams, beff, Ts[i]; method=method, mode=mode)
         end
-        M[i] = sum(mu)
+        Mxyz[i, :] = mu
+        M[i] = dot(mu, field_direction(extfield, hasB ? r.B : nothing, fname))
     end
-    dfcalc[!, :M_CALC] = M .* (ion.gj*unit_factor)
+    s = ion.gj*unit_factor
+    dfcalc[!, :M_CALC] = M .* s
+    dfcalc[!, :Mx_CALC] = Mxyz[:, 1] .* s
+    dfcalc[!, :My_CALC] = Mxyz[:, 2] .* s
+    dfcalc[!, :Mz_CALC] = Mxyz[:, 3] .* s
     return nothing
+end
+
+
+# Unit vector onto which the moment is projected: (Bx, By, Bz)/B with the signed
+# magnitude B from the table if available, else the field direction; zero at zero field.
+function field_direction(Bvec::AbstractVector{<:Real}, B, fname::AbstractString)
+    nB = norm(Bvec)
+    iszero(nB) && return zeros(3)
+    isnothing(B) && return Bvec ./ nB
+    isapprox(abs(B), nB; rtol=1e-6, atol=1e-12) || throw(ArgumentError(
+        "$fname: column `B` ($B) is not the magnitude of the field (Bx, By, Bz) = $(Tuple(Bvec)) " *
+        "(norm $nB). Build the table with `cef_table(B=…, direction=…)`, or drop the `B` column."))
+    return Bvec ./ B
 end
 
 
