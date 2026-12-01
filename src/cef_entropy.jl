@@ -37,49 +37,72 @@ end
 
 
 """
-    cef_entropy!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; B=[0,0,0], units=:SI, method=:O)
+    cef_entropy!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; B=nothing, units=:SI, method=:O)
     cef_entropy!(pcm::local_env, dfcalc::DataFrame; kwargs...)
 
 Compute the crystal-field (Schottky) heat capacity and magnetic entropy at the
 temperatures in column `dfcalc.T` (K) and store them in new columns
 `HC_CALC` and `SM_CALC` (J K⁻¹ mol⁻¹ for `units=:SI`, the only option).
 
-`T` should be sorted ascending and start close to zero, since the entropy is
-integrated from the first temperature. The result is therefore
+`T` must be sorted ascending and should start close to zero, since the entropy
+is integrated from the first temperature. The result is therefore
 ``S(T) - S(T_0)``: the ``R\\ln g_0`` entropy of a ``g_0``-fold degenerate ground
-state (e.g. ``R\\ln 2`` for a Kramers doublet) is not included. See [`cef_hamiltonian`](@ref) for `B`
-and `method`.
+state (e.g. ``R\\ln 2`` for a Kramers doublet) is not included.
+
+# Inputs
+- Column `T` (K), required; build it with e.g. `cef_table(T=range(0.1, 300, 3000))`.
+- Field (optional, default zero): keyword `B=[Bx, By, Bz]` or columns `Bx`,
+  `By`, `Bz` holding the same value in every row.
+
+See [`cef_hamiltonian`](@ref) for `method`.
 
 # Examples
 ```julia
 yb  = single_ion("Yb3+")
 blm = blm_dframe(Dict("B20" => 0.5, "B40" => 1e-3))
-df  = DataFrame(T = range(0.5, 300, 600))
+df  = cef_table(T = range(0.5, 300, 600))
 cef_entropy!(yb, blm, df)
 df.SM_CALC[end]         # → R ln 4: R ln 8 minus the R ln 2 of the ground doublet
 ```
 """
-function cef_entropy!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; B::Vector{<:Real}=[0.0,0.0,0.0], units::Symbol=:SI, method::Symbol=:O)::Nothing
-    unit_factor=hc_units(units)
-    E=eigvals(cef_hamiltonian(ion,cefparams;B=B,method=method))
-    E .-= minimum(E)
-    dfcalc[!,:HC_CALC]=[mag_heatcap(E,tt)*unit_factor for tt in dfcalc[:,:T]]
-    dfcalc[!,:SM_CALC]=mag_entropy(dfcalc[:,:HC_CALC],Float64.(dfcalc[:,:T]))
+function cef_entropy!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
+                      B::Union{AbstractVector{<:Real},Nothing}=nothing, units::Symbol=:SI, method::Symbol=:O)::Nothing
+    fname = "cef_entropy!"
+    E = _entropy_levels(ion, cefparams, dfcalc, B, method, fname)
+    _write_entropy!(dfcalc, E, hc_units(units))
     return nothing
 end
 
 
-function cef_entropy!(lfield::local_env, dfcalc::DataFrame; B::Vector{<:Real}=[0.0,0.0,0.0], units::Symbol=:SI, method::Symbol=:O)::Nothing
-    if isempty(lfield.cefparams)
-        calc_cefparams!(lfield)
-    end
-    cef_entropy!(lfield.ion,lfield.cefparams,dfcalc;B,units,method)
+function cef_entropy!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
+    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    cef_entropy!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
+    return nothing
+end
+
+
+# Energy levels (meV, ground state at 0) at the single field of the table
+function _entropy_levels(ion, cefparams, dfcalc, B, method, fname)
+    example = "cef_table(T=range(0.1, 300, 3000))"
+    require_columns(dfcalc, (:T,), fname; example=example)
+    field = nrow(dfcalc) == 0 ? zeros(3) :
+            first(fieldvec(dfcalc, B, fname; constant=true, default=zeros(3), example=example))
+    E = eigvals(cef_hamiltonian(ion, cefparams; B=field, method=method))
+    return E .- minimum(E)
+end
+
+function _write_entropy!(dfcalc, E, unit_factor)
+    Ts = Float64.(dfcalc[!, :T])
+    issorted(Ts) || throw(ArgumentError("The `T` column must be sorted in ascending order (the entropy is integrated over T)."))
+    HC = [mag_heatcap(E, t)*unit_factor for t in Ts]
+    dfcalc[!, :HC_CALC] = HC
+    dfcalc[!, :SM_CALC] = mag_entropy(HC, Ts)
     return nothing
 end
 
 
 """
-    cef_entropy_speclevels!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; B=[0,0,0], levels=1:4, units=:SI, method=:O)
+    cef_entropy_speclevels!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; B=nothing, levels=1:4, units=:SI, method=:O)
     cef_entropy_speclevels!(pcm::local_env, dfcalc::DataFrame; kwargs...)
 
 Like [`cef_entropy!`](@ref) but only the crystal-field levels with indices
@@ -89,23 +112,20 @@ to the partition function. With `levels = 1:Int(2J+1)` the result equals that of
 lowest doublets, or to model a ground multiplet that is truncated in the
 experimental temperature range.
 """
-function cef_entropy_speclevels!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; B::Vector{<:Real}=[0.0,0.0,0.0], levels::AbstractVector{<:Integer}=1:4, units::Symbol=:SI, method::Symbol=:O)::Nothing
-    # only levels specified contribute (2J+1 levels total)
-    unit_factor=hc_units(units)
-    E=eigvals(cef_hamiltonian(ion,cefparams;B=B,method=method))
-    all(in(eachindex(E)), levels) || throw(ArgumentError("levels=$levels outside 1:$(length(E))"))
-    E=E[levels]
-    E.-=minimum(E)
-    dfcalc[!,:HC_CALC]=[mag_heatcap(E,tt)*unit_factor for tt in dfcalc[:,:T]]
-    dfcalc[!,:SM_CALC]=mag_entropy(dfcalc[:,:HC_CALC],Float64.(dfcalc[:,:T]))
+function cef_entropy_speclevels!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
+                                 B::Union{AbstractVector{<:Real},Nothing}=nothing, levels::AbstractVector{<:Integer}=1:4,
+                                 units::Symbol=:SI, method::Symbol=:O)::Nothing
+    fname = "cef_entropy_speclevels!"
+    E = _entropy_levels(ion, cefparams, dfcalc, B, method, fname)
+    all(in(eachindex(E)), levels) || throw(ArgumentError("$fname: levels=$levels outside 1:$(length(E))"))
+    E = E[levels]
+    _write_entropy!(dfcalc, E .- minimum(E), hc_units(units))
     return nothing
 end
 
 
-function cef_entropy_speclevels!(lfield::local_env, dfcalc::DataFrame; B::Vector{<:Real}=[0.0,0.0,0.0], levels::AbstractVector{<:Integer}=1:4, units::Symbol=:SI, method::Symbol=:O)::Nothing
-    if isempty(lfield.cefparams)
-        calc_cefparams!(lfield)
-    end
-    cef_entropy_speclevels!(lfield.ion,lfield.cefparams,dfcalc;B,levels,units,method)
+function cef_entropy_speclevels!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
+    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    cef_entropy_speclevels!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end

@@ -12,7 +12,7 @@ function chi_units(units::Symbol)::Float64
     elseif isequal(units, :ATOMIC)
         return 1.0              # muB / magnetic ion
     else
-        @error "Units $units not understood. Use one of either :SI, :CGS or :ATOMIC"
+        throw(ArgumentError("Units $units not understood. Use one of either :SI, :CGS or :ATOMIC"))
     end
 end
 
@@ -64,16 +64,22 @@ end
 
 
 """
-    cef_susceptibility_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; B, lmbda=0.0, units=:CGS, method=:O, mode=real)
+    cef_susceptibility_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; B=nothing, T=nothing, lmbda=0.0, units=:CGS, method=:O, mode=real)
     cef_susceptibility_crystal!(pcm::local_env, dfcalc::DataFrame; kwargs...)
 
-Single-crystal static susceptibility along the direction of `B` at the
-temperatures in column `dfcalc.T` (K). The result is written to a new column
-`CHI_CALC`.
+Single-crystal static susceptibility along the direction of the applied field,
+written to a new column `CHI_CALC`.
+
+# Inputs
+- `T`: temperature (K), as a column (usually) or as the keyword `T=…`.
+- Field: columns `Bx`, `By`, `Bz` or the keyword `B=[Bx, By, Bz]` (Tesla). Its
+  direction selects the susceptibility component and its magnitude enters the
+  Hamiltonian; it must be non-zero.
+
+Build a suitable table with [`cef_table`](@ref), e.g.
+`cef_table(T=1:300, B=0.1, direction=[0, 0, 1])`.
 
 # Keywords
-- `B`: applied field ``[B_x, B_y, B_z]`` (Tesla); its direction selects the
-  susceptibility component and its magnitude enters the Hamiltonian.
 - `lmbda`: molecular-field constant ``\\lambda``; the result is
   ``\\chi = \\chi_0/(1 - \\lambda\\chi_0)``.
 - `units`: `:CGS` (emu mol⁻¹), `:SI` or `:ATOMIC`.
@@ -83,77 +89,74 @@ temperatures in column `dfcalc.T` (K). The result is written to a new column
 ```julia
 yb  = single_ion("Yb3+")
 blm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5))
-df  = DataFrame(T = range(1, 300, 300))
-cef_susceptibility_crystal!(yb, blm, df; B = [0.0, 0.0, 0.1])
+df  = cef_table(T = range(1, 300, 300), B = 0.1, direction = [0, 0, 1])
+cef_susceptibility_crystal!(yb, blm, df)
 df.INV_CHI = 1 ./ df.CHI_CALC
 ```
 """
-function cef_susceptibility_crystal!(ion::mag_ion,cefparams::DataFrame,dfcalc::DataFrame;B::Vector{<:Real},lmbda::Real=0.0,units::Symbol=:CGS,method::Symbol=:O,mode::Function=real)::Nothing
+function cef_susceptibility_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
+                                     B::Union{AbstractVector{<:Real},Nothing}=nothing, T::Union{Real,Nothing}=nothing,
+                                     lmbda::Real=0.0, units::Symbol=:CGS, method::Symbol=:O, mode::Function=real)::Nothing
+    fname = "cef_susceptibility_crystal!"
+    example = "cef_table(T=1:300, B=0.1, direction=[0, 0, 1])"
     unit_factor = chi_units(units)
-    spin_ops = [ion.Jx,ion.Jy,ion.Jz]
-    spin_proj = spin_ops .* normalize(B)
-    E, V = eigen(cef_hamiltonian(ion,cefparams;B=B,method=method))
-    E .-= minimum(E)
-    @eachrow! dfcalc begin
-        @newcol :CHI_CALC::Vector{Float64}
-        chi0=calc_chialphaalpha(Ep=E,Vp=V,op_alpha=spin_proj[1],T=:T,mode=mode)+
-            calc_chialphaalpha(Ep=E,Vp=V,op_alpha=spin_proj[2],T=:T,mode=mode)+
-            calc_chialphaalpha(Ep=E,Vp=V,op_alpha=spin_proj[3],T=:T,mode=mode)
-        if iszero(lmbda)
-            :CHI_CALC=chi0
-        else
-            :CHI_CALC=chi0/(1.0-chi0*lmbda)
+    Ts = colvar(dfcalc, :T, T, fname; example=example)
+    fields = fieldvec(dfcalc, B, fname; example=example)
+    any(iszero, fields) && throw(ArgumentError(
+        "$fname: the field defines the susceptibility direction and must be non-zero in every row."))
+    chi = Vector{Float64}(undef, nrow(dfcalc))
+    lastfield = Float64[]; E = Float64[]; V = zeros(ComplexF64, 0, 0); proj = Matrix{ComplexF64}[]
+    for i in eachindex(chi)
+        if fields[i] != lastfield               # diagonalize only when the field changes
+            lastfield = fields[i]
+            E, V = eigen(cef_hamiltonian(ion, cefparams; B=lastfield, method=method))
+            E .-= minimum(E)
+            proj = [ion.Jx, ion.Jy, ion.Jz] .* normalize(lastfield)
         end
+        chi0 = sum(calc_chialphaalpha(Ep=E, Vp=V, op_alpha=op, T=Ts[i], mode=mode) for op in proj)
+        chi[i] = iszero(lmbda) ? chi0 : chi0/(1.0 - chi0*lmbda)
     end
-    dfcalc[:,:CHI_CALC]*=ion.gj^2*unit_factor
+    dfcalc[!, :CHI_CALC] = chi .* (ion.gj^2*unit_factor)
     return nothing
 end
 
 
-function cef_susceptibility_crystal!(lfield::local_env, dfcalc::DataFrame;B::Vector{<:Real},lmbda::Real=0.0,units::Symbol=:CGS,method::Symbol=:O,mode::Function=real)::Nothing
-    if isempty(lfield.cefparams)
-        calc_cefparams!(lfield)
-    end
-    cef_susceptibility_crystal!(lfield.ion,lfield.cefparams,dfcalc;B,lmbda,units,method,mode)
+function cef_susceptibility_crystal!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
+    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    cef_susceptibility_crystal!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end
 
 
 """
-    cef_susceptibility_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; lmbda=0.0, units=:CGS, method=:O, mode=real)
+    cef_susceptibility_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; T=nothing, lmbda=0.0, units=:CGS, method=:O, mode=real)
     cef_susceptibility_powder!(pcm::local_env, dfcalc::DataFrame; kwargs...)
 
 Zero-field powder-averaged susceptibility
-``\\chi = (\\chi_{xx}+\\chi_{yy}+\\chi_{zz})/3`` at the temperatures in column
-`dfcalc.T` (K), written to a new column `CHI_CALC`. Keywords as in
+``\\chi = (\\chi_{xx}+\\chi_{yy}+\\chi_{zz})/3``, written to a new column
+`CHI_CALC`. The temperature `T` (K) is read from a column or from the keyword
+`T=…`; build the table with e.g. `cef_table(T=1:300)`. Other keywords as in
 [`cef_susceptibility_crystal!`](@ref).
 """
-function cef_susceptibility_powder!(ion::mag_ion,cefparams::DataFrame,dfcalc::DataFrame;lmbda::Real=0.0,units::Symbol=:CGS,method::Symbol=:O,mode::Function=real)::Nothing
+function cef_susceptibility_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
+                                    T::Union{Real,Nothing}=nothing, lmbda::Real=0.0, units::Symbol=:CGS,
+                                    method::Symbol=:O, mode::Function=real)::Nothing
+    fname = "cef_susceptibility_powder!"
     unit_factor = chi_units(units)
-    E, V = eigen(cef_hamiltonian(ion,cefparams;method=method))
+    Ts = colvar(dfcalc, :T, T, fname; example="cef_table(T=1:300)")
+    E, V = eigen(cef_hamiltonian(ion, cefparams; method=method))
     E .-= minimum(E)
-    @eachrow! dfcalc begin
-        @newcol :CHI_CALC::Vector{Float64}
-        chixx = calc_chialphaalpha(op_alpha=ion.Jx,Ep=E,Vp=V,T=:T,mode=mode)
-        chiyy = calc_chialphaalpha(op_alpha=ion.Jy,Ep=E,Vp=V,T=:T,mode=mode)
-        chizz = calc_chialphaalpha(op_alpha=ion.Jz,Ep=E,Vp=V,T=:T,mode=mode)
-        if iszero(lmbda)
-            chitot=(chixx+chiyy+chizz)/3.0
-        else
-            chi0=(chixx+chiyy+chizz)/3.0
-            chitot=chi0/(1.0 - chi0*lmbda)
-        end
-        :CHI_CALC=chitot
+    chi = map(Ts) do t
+        chi0 = sum(calc_chialphaalpha(op_alpha=op, Ep=E, Vp=V, T=t, mode=mode) for op in (ion.Jx, ion.Jy, ion.Jz)) / 3.0
+        iszero(lmbda) ? chi0 : chi0/(1.0 - chi0*lmbda)
     end
-    dfcalc[:,:CHI_CALC]*=ion.gj^2*unit_factor
+    dfcalc[!, :CHI_CALC] = chi .* (ion.gj^2*unit_factor)
     return nothing
 end
 
 
-function cef_susceptibility_powder!(lfield::local_env,dfcalc::DataFrame;lmbda::Real=0.0,units::Symbol=:CGS,method::Symbol=:O,mode::Function=real)::Nothing
-    if isempty(lfield.cefparams)
-        calc_cefparams!(lfield)
-    end
-    cef_susceptibility_powder!(lfield.ion,lfield.cefparams,dfcalc;lmbda,units,method,mode)
+function cef_susceptibility_powder!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
+    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    cef_susceptibility_powder!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end

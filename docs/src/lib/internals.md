@@ -32,7 +32,17 @@ CEF.tesseral_prefactor
 CEF.to_spherical
 CEF.to_cartesian
 CEF.wigner_D
-CEF.rotate_stevens
+CEF.ZYZ_rotmatrix
+CEF.rotation_operator
+```
+
+## Input handling
+
+```@docs
+CEF.require_columns
+CEF.colvar
+CEF.constvar
+CEF.fieldvec
 ```
 
 ## Thermodynamics and response
@@ -43,6 +53,7 @@ CEF.mag_entropy
 CEF.mag_units
 CEF.chi_units
 CEF.calc_chialphaalpha
+CEF.thermal_moment
 ```
 
 ## Neutron scattering

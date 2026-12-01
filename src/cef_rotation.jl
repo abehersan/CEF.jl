@@ -1,15 +1,25 @@
-function rotation_unitary(J::Real, n::Vector{<:Real}, phi::Real)::Matrix{ComplexF64}
-    Jx = spin_operators(J, "x")
+@doc raw"""
+    rotation_operator(J::Real, α, β, γ) -> Matrix{ComplexF64}
+
+Rotation operator ``U(R) = e^{-i\alpha J_z}\,e^{-i\beta J_y}\,e^{-i\gamma J_z}`` on the
+``(2J+1)``-dimensional multiplet for the active ZYZ rotation
+``R = R_z(\alpha)R_y(\beta)R_z(\gamma)`` ([`CEF.ZYZ_rotmatrix`](@ref)). It satisfies
+``U^\dagger J_i U = \sum_j R_{ij} J_j``.
+"""
+function rotation_operator(J::Real, alpha::Real, beta::Real, gamma::Real)::Matrix{ComplexF64}
     Jy = spin_operators(J, "y")
-    Jz = spin_operators(J, "z")
-    nnorm = n/sqrt(dot(n,n))
-    Jproj = sum(nnorm .* [Jx, Jy, Jz])
-    U = exp(-1im * phi * Jproj)
-    @assert isunitary(U)
-    return U
+    mJ = -Float64(J):1:Float64(J)
+    Uz(phi) = Diagonal(cis.(-phi .* mJ))
+    return Uz(alpha) * exp(-1im * beta * Jy) * Uz(gamma)
 end
 
 
+"""
+    ZYZ_rotmatrix(α, β, γ) -> Matrix{Float64}
+
+Cartesian rotation matrix ``R = R_z(\\alpha)R_y(\\beta)R_z(\\gamma)`` (active
+rotation, angles in radians).
+"""
 function ZYZ_rotmatrix(alpha::Real, beta::Real, gamma::Real)::Matrix{Float64}
     a, b, g = map(Float64, [alpha, beta, gamma])
     return Z_rot(a) * Y_rot(b) * Z_rot(g)
@@ -34,22 +44,33 @@ Z_rot(theta::Real)::Matrix{Float64} = [
                                         0 0 1]
 
 
-"""
+@doc raw"""
     get_euler_angles(v::Vector{<:Real}) -> (α, β, γ)
 
-ZYZ Euler angles (radians) of a rotation that maps ``\\hat{z}`` onto the
-direction of `v` (``\\gamma = 0``). Returns `(0, 0, 0)` for the zero vector.
-Intended to be used with [`rotate_blm`](@ref) to quantize along `v`.
+ZYZ Euler angles (radians) of the rotation ``R = R_z(\alpha)R_y(\beta)`` that maps
+``\hat{z}`` onto the unit vector along `v`:
+``\alpha = \operatorname{atan}(v_y, v_x)``, ``\beta = \arccos(v_z/|v|)``, ``\gamma = 0``.
+Returns `(0, 0, 0)` for the zero vector.
+
+Pass the result to [`rotate_blm`](@ref) to express the crystal-field parameters
+in a frame whose ``z'`` axis points along `v` (the remaining rotation about
+``z'``, fixed by ``\gamma = 0``, does not affect quantities that depend only on
+the ``z'`` direction, such as a field applied along ``z'``).
+
+# Examples
+```jldoctest
+julia> α, β, γ = get_euler_angles([1.0, 1.0, 1.0]);
+
+julia> rad2deg.((α, β, γ))
+(45.0, 54.735610317245346, 0.0)
+```
 """
 function get_euler_angles(v::Vector{<:Real})::Tuple{Float64, Float64, Float64}
-    if isequal(zeros(Real, 3), v)
-        return (0.0, 0.0, 0.0)
-    end
-    v_norm = v / norm(v)
-    alpha = atan(v_norm[2], v_norm[1])# / pi * 180.0
-    beta = atan((v_norm[1]^2 + v_norm[2]^2), v_norm[3])# / pi * 180.0
-    gamma = 0.0
-    return (alpha, beta, gamma) # in radian
+    iszero(v) && return (0.0, 0.0, 0.0)
+    vn = v / norm(v)
+    alpha = atan(vn[2], vn[1])
+    beta = acos(clamp(vn[3], -1.0, 1.0))
+    return (alpha, beta, 0.0)
 end
 
 
@@ -57,7 +78,7 @@ end
     wigner_D(l::Int, α, β, γ) -> Matrix{ComplexF64}
 
 Wigner rotation matrix ``D^{(l)}(\\alpha,\\beta,\\gamma)`` for ZYZ Euler angles
-in radians, rounded to `SDIG` digits.
+in radians.
 """
 function wigner_D(l::Int, alpha::Real, beta::Real, gamma::Real)::Matrix{ComplexF64}
     mdim = Int(2*l+1)
@@ -68,7 +89,7 @@ function wigner_D(l::Int, alpha::Real, beta::Real, gamma::Real)::Matrix{ComplexF
             rotmat[idmp, idm] = (-1)^(mp - mm) * rotation_matrix_element(l, mm, mp, alpha, beta, gamma)
         end
     end
-    return round.(rotmat, digits=SDIG)
+    return rotmat
 end
 
 
@@ -104,80 +125,56 @@ function rotation_matrix_element(l::Int, m::Int, mp::Int, alpha::Real, beta::Rea
 end
 
 
-function Alm_matrix(l::Int)::Matrix{ComplexF64}
-    alm_coeff = OffsetArray(SMatrix{6, 7}([
-        1           1/sqrt(2)       0               0               0               0           0;
-        sqrt(6)     1/2             1               0               0               0           0;
-        sqrt(10)    sqrt(10/3)      1/sqrt(3)       sqrt(2)         0               0           0;
-        2*sqrt(70)  sqrt(7/2)       sqrt(7)         1/sqrt(2)       2               2           0;
-        6*sqrt(14)  2*sqrt(21/5)    sqrt(3/5)       6*sqrt(2/5)     2/sqrt(5)       2*sqrt(2)   0;
-        4*sqrt(231) sqrt(22)        4*sqrt(11/5)    2*sqrt(11/5)    4*sqrt(11/6)    2/sqrt(3)   4;
-    ]), 1:6, 0:6)
-    a_matrix = OffsetArray(zeros(ComplexF64, (2l+1, 2l+1)), -l:l, -l:l)
-    for m in -l:1:l
-        if iszero(m)
-            a_matrix[m, m] = alm_coeff[l, abs(m)]
-        elseif m > 0
-            a_matrix[m, -m] = alm_coeff[l, abs(m)]
-            a_matrix[m,  m] = alm_coeff[l, abs(m)] * (-1)^abs(m)
-        else
-            a_matrix[m, -abs(m)] = alm_coeff[l, abs(m)] * 1im
-            a_matrix[m,  abs(m)] = alm_coeff[l, abs(m)] * (-1)^m * -1im
-        end
-    end
-    return parent(a_matrix)
-end
+@doc raw"""
+    rotate_blm(cefparams::DataFrame, α, β, γ; method=:O) -> DataFrame
 
+Express a set of Stevens parameters in a rotated frame of reference.
 
-"""
-    rotate_stevens(l::Int, α, β, γ) -> Matrix{ComplexF64}
+The new axes are the old ones rotated by the active ZYZ rotation
+``R = R_z(\alpha)R_y(\beta)R_z(\gamma)`` (angles in radians), i.e.
+``\hat{e}'_i = R\,\hat{e}_i``. The returned parameters ``B'`` describe the same
+crystal field in the new frame,
+```math
+\sum_{lm} B'^m_l\, O_l^m = U(R)^\dagger \Big(\sum_{lm} B_l^m O_l^m\Big)\, U(R),
+```
+with ``U(R)`` the rotation operator ([`CEF.rotation_operator`](@ref)). This is a
+unitary transformation, so the energy spectrum is unchanged, while a direction
+``\mathbf{n}`` of the old frame has components ``R^{T}\mathbf{n}`` in the new
+one. In particular, with the angles from [`get_euler_angles`](@ref)`(v)` the new
+``z'`` axis points along `v`, so a field applied along ``z'`` in the rotated
+frame is equivalent to a field along `v` in the original one.
 
-``(2l+1)\\times(2l+1)`` matrix that transforms the rank-``l`` Stevens
-parameters ``(B_l^{-l},\\dots,B_l^{l})`` under the rotation ``(\\alpha,\\beta,\\gamma)``.
-"""
-function rotate_stevens(l::Int, alpha::Real, beta::Real, gamma::Real)::Matrix{ComplexF64}
-    return transpose(inv(Alm_matrix(l))) * wigner_D(l, alpha, beta, gamma)' * transpose(Alm_matrix(l))
-end
-
-
-"""
-    rotate_blm(cefparams::DataFrame, α, β, γ) -> DataFrame
-
-Rotate a set of Stevens parameters by the ZYZ Euler angles
-``(\\alpha, \\beta, \\gamma)`` in radians. Returns a new `DataFrame` with columns
-`B`, `l`, `m` containing all ``2l+1`` components for every rank ``l`` present in
-the input. The energy spectrum of the rotated Hamiltonian equals that of the
-original one.
+Each rank ``l`` is transformed separately and all ``2l+1`` components are
+returned (columns `B`, `l`, `m`). `method` selects the operator convention of
+`cefparams` (`:O` or `:EO`, see [`cef_hamiltonian`](@ref)).
 
 # Examples
 ```julia
 blm  = blm_dframe(Dict("B20" => 0.5, "B40" => 1e-3, "B43" => 0.02))
-α, β, γ = get_euler_angles([1.0, 1.0, 1.0])   # quantize along [111]
-blm111 = rotate_blm(blm, α, β, γ)
+blm111 = rotate_blm(blm, get_euler_angles([1.0, 1.0, 1.0])...)   # z' ∥ [111]
+# field along [111] of the original frame:
+cef_hamiltonian(single_ion("Yb3+"), blm111; B = [0.0, 0.0, 1.0])
 ```
 """
-function rotate_blm(cefparams::DataFrame, alpha::Real, beta::Real, gamma::Real)::DataFrame
-    cefparams_rotated=DataFrame(B=Float64[],l=Int[],m=Int[])
-    ls=sort(collect(Set(cefparams[:,:l])))
-    for l in ls
-        S_matrix = rotate_stevens(l, alpha, beta, gamma)
-        cefparams_ori = zeros(Float64, Int(2l+1)) # original CEF parameters
-        cefparams_rot = zeros(ComplexF64, Int(2l+1)) # rotated CEF params (complex)
-        cefparams_res = zeros(Float64, Int(2l+1)) # rotated CEF parameters (real)
-        for (i, m) in enumerate(-l:1:l)
-            try
-                cefparams_ori[i] = cefparams[(cefparams.l .== l) .& (cefparams.m .== m), :B][1]
-            catch ex
-                if isa(ex, BoundsError)
-                    cefparams_ori[i] = 0.0
-                end
-            end
+function rotate_blm(cefparams::DataFrame, alpha::Real, beta::Real, gamma::Real; method::Symbol=:O)::DataFrame
+    method in (:O, :EO) || throw(ArgumentError("method=$method must be :O or :EO"))
+    operator = method == :O ? stevens_O : stevens_EO
+    rotated = DataFrame(B=Float64[], l=Int[], m=Int[])
+    for l in sort(unique(cefparams.l))
+        aux = custom_ion("aux", l)          # J = l carries all operators of rank l
+        U = rotation_operator(l, alpha, beta, gamma)
+        ops = Dict(m => Matrix(operator(aux, l, m)) for m in -l:l)
+        H = zeros(ComplexF64, 2l+1, 2l+1)
+        for r in eachrow(cefparams)
+            r.l == l && (H .+= r.B .* ops[r.m])
         end
-        # S * cefparams where cefparams is a (2l+1) vector
-        cefparams_rot = S_matrix * cefparams_ori
-        @assert norm(imag(cefparams_rot)) < PREC
-        cefparams_res .= real(cefparams_rot)
-        append!(cefparams_rotated, DataFrame("B"=>cefparams_res, "l"=>fill(l, Int(2l+1)), "m"=>-l:1:l))
+        Hrot = U' * H * U
+        for m in -l:l
+            O = ops[m]
+            # Stevens operators of equal rank are orthogonal under the trace product
+            b = real(tr(O * Hrot)) / real(tr(O * O))
+            push!(rotated, (abs(b) < CUTOFF ? 0.0 : b, l, m))
+        end
     end
-    return cefparams_rotated
+    return rotated
 end

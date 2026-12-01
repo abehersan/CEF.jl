@@ -363,14 +363,14 @@ end
     stevens_EO(ion::mag_ion, l::Int, m::Int) -> Hermitian
 
 Extended Stevens operator ``O_l^m`` for the ``J``-multiplet of `ion`, built
-recursively from ``J_+^l`` by repeated commutation with ``J_-``, following
+recursively from ``J_+^l`` by repeated commutation ``T \\to [T, J_-]``, following
 I. D. Ryabov, J. Magn. Reson. **140**, 141 (1999) and the EasySpin
 implementation (`stev.m`). Works for arbitrary ``l`` (up to 12) and ``|m| \\le l``.
 """
 function stevens_EO(ion::mag_ion, l::Int, m::Int)::HERMITIANC64
     T = ion.Jp^l # T^l_l
     for _ in l-1:-1:abs(m) # Eqn (1 and 2) of Ryabov (1999), see Stoll EasySpin
-        T = ion.Jm*T - T*ion.Jm
+        T = T*ion.Jm - ion.Jm*T  # [T, J-]: sign convention matching stevens_O (textbook J±)
     end
     # Construction of cosine and sine tesseral operators, Ryabov, Eq.(21)
     clm = ryabov_clm(l, m)

@@ -152,13 +152,13 @@ in the ``|J, m_J\\rangle`` basis, ordered ``m_J = -J, -J+1, \\dots, J``.
 `a` is one of `"x"`, `"y"`, `"z"`, `"+"` or `"-"`. `J` must be a non-negative
 integer or half-integer.
 
-!!! note "Phase convention"
-    The `"+"` matrix has its non-zero elements on the superdiagonal, so acting
-    on coefficient vectors ordered by ascending ``m_J`` it lowers ``m_J``; the
-    `"y"` matrix correspondingly equals ``J_y^*``. CEF.jl uses this
-    complex-conjugate representation of ``\\mathbf{J}`` consistently (Hamiltonians
-    are the complex conjugates of the textbook ones), so energies, expectation
-    values and cross sections are unaffected.
+The textbook (Condon–Shortley) convention is used:
+```math
+J_\\pm |J, m\\rangle = \\sqrt{J(J+1) - m(m\\pm 1)}\\;|J, m\\pm 1\\rangle,
+\\qquad J_x = \\tfrac{1}{2}(J_+ + J_-),\\quad J_y = \\tfrac{1}{2i}(J_+ - J_-),
+```
+so that ``[J_x, J_y] = iJ_z``. With ``m_J`` ascending, ``J_+`` has its non-zero
+elements on the subdiagonal.
 
 # Examples
 ```jldoctest
@@ -172,30 +172,18 @@ function spin_operators(J::Real, a::String)::Matrix{ComplexF64}
     (J >= 0 && isinteger(2J)) || throw(ArgumentError("J=$J must be a non-negative integer or half-integer"))
     J = Float64(J)
     mJ = -J:1:J
-    if isequal(a, "x")
-        jp_eigval = @. sqrt(J*(J+1)-mJ*(mJ+1))
-        jm_eigval = @. sqrt(J*(J+1)-mJ*(mJ-1))
-        Jp = diagm(1=>jp_eigval[1:end-1])
-        Jm = diagm(-1=>jm_eigval[2:end])
-        Jx = (Jp + Jm)/2.0
-        return Jx
-    elseif isequal(a, "y")
-        jp_eigval = @. sqrt(J*(J+1)-mJ*(mJ+1))
-        jm_eigval = @. sqrt(J*(J+1)-mJ*(mJ-1))
-        Jp = diagm(1=>jp_eigval[1:end-1])
-        Jm = diagm(-1=>jm_eigval[2:end])
-        Jy = (Jp - Jm)/2.0im
-        return Jy
-    elseif isequal(a, "z")
-        Jz = diagm(mJ)
-        return Jz
-    elseif isequal(a, "+")
-        jp_eigval = @. sqrt(J*(J+1)-mJ*(mJ+1))
-        Jp = diagm(1=>jp_eigval[1:end-1])
+    # <m+1|J+|m> = sqrt(J(J+1) - m(m+1)): row m+1, column m -> subdiagonal (m ascending)
+    Jp = diagm(-1 => [sqrt(J*(J+1) - m*(m+1)) for m in mJ[1:end-1]])
+    Jm = permutedims(Jp)    # real matrix: J- = (J+)†
+    if a == "x"
+        return (Jp + Jm)/2
+    elseif a == "y"
+        return (Jp - Jm)/(2im)
+    elseif a == "z"
+        return diagm(mJ)
+    elseif a == "+"
         return Jp
-    elseif isequal(a, "-")
-        jm_eigval = @. sqrt(J*(J+1)-mJ*(mJ-1))
-        Jm = diagm(-1=>jm_eigval[2:end])
+    elseif a == "-"
         return Jm
     else
         throw(ArgumentError("String $(a) not understood. Choose one of either {x, y, z, +, -}"))

@@ -202,48 +202,126 @@ function to_cartesian(sphvec)::VEC3
 end
 
 
+# Implemented in ext/CEFMakieExt.jl, loaded together with any Makie backend.
+function _plot_pcm_makie end
+
+
 """
-    plot_pcm(pcm::local_env; path="./pcm.gp")
+    plot_pcm(pcm::local_env; bonds=true, lattice=true, lattice_scale=:auto, labels=false,
+             colormap=:balance, size=(720, 640), azimuth=1.275π, elevation=π/8) -> Makie.Figure
 
-Write a gnuplot script that draws the central ion, the point charges and the
-direct lattice vectors in 3D. Render it with `gnuplot path`.
+Draw the point-charge model in 3D with Makie: the central ion at the origin,
+the point charges coloured (and sized) by their charge, dashed ion–charge bonds,
+and the direct lattice vectors **a**, **b**, **c**.
+
+Requires a Makie backend to be loaded first:
+```julia
+using CEF, CairoMakie            # static figures (PNG, PDF, SVG)
+fig = plot_pcm(pcm)
+save("pcm.pdf", fig)
+```
+With `using GLMakie` instead, the figure opens in a window that can be rotated
+with the mouse.
+
+# Keywords
+- `bonds`: draw dashed lines from the ion to every charge.
+- `lattice`: draw the lattice vectors.
+- `lattice_scale`: factor applied to the drawn lattice vectors. `:auto` shrinks
+  them to the size of the charge shell when they are much longer (the factor
+  is then given in the title); use `1` to draw them to scale.
+- `labels`: annotate each charge with its value.
+- `colormap`: diverging colormap for the charges (symmetric around zero).
+- `size`, `azimuth`, `elevation`: figure size and initial viewing angles.
+
+Without Makie, use [`gnuplot_pcm`](@ref) to write a gnuplot script instead.
 """
-function plot_pcm(pcm::local_env; path="./pcm.gp")
-    open(path, "w") do io
-        println(io, "set terminal wxt size 720,720 enhanced title 'CEF.jl point charges'")
-        println(io, "set xlabel 'x (Å)'")
-        println(io, "set ylabel 'y (Å)'")
-        println(io, "set zlabel 'z (Å)'")
-        println(io, "set view equal xyz")
-        println(io, "splot \\")
-        println(io, "    '-' using 1:2:3 with points pointtype 7 pointsize 1.5 lc rgb 'purple' title 'RE ion', \\")
-        println(io, "    '-' using 1:2:3 with points pointtype 7 pointsize 1.5 lc rgb 'orange' title 'PCs', \\")
-        println(io, "    '-' using 1:2:3:4:5:6 with vectors head filled lc rgb 'red' lw 2 title 'a', \\")
-        println(io, "    '-' using 1:2:3:4:5:6 with vectors head filled lc rgb 'green' lw 2 title 'b', \\")
-        println(io, "    '-' using 1:2:3:4:5:6 with vectors head filled lc rgb 'blue' lw 2 title 'c'")
-
-        # central ion data block
-        println(io, "0.0 0.0 0.0")
-        println(io, "e")
-
-        # charges data block
-        for pc in pcm.cartesian_pointcs
-            println(io, join(pc[1:3], " "))
-        end
-        println(io, "e")
-
-        # basis vectors data block (from origin)
-        aa=pcm.dlattvecs[:,1]
-        bb=pcm.dlattvecs[:,2]
-        cc=pcm.dlattvecs[:,3]
-        println(io, "0 0 0 ", join(aa, " ")*"\ne")
-        println(io, "0 0 0 ", join(bb, " ")*"\ne")
-        println(io, "0 0 0 ", join(cc, " ")*"\ne")
-
-        println(io, "pause -1")
+function plot_pcm(pcm::local_env; path=nothing, kwargs...)
+    if !isnothing(path)
+        Base.depwarn("`plot_pcm(pcm; path=…)` writing a gnuplot script is deprecated; " *
+                     "use `gnuplot_pcm(pcm; path=…)` instead.", :plot_pcm)
+        return gnuplot_pcm(pcm; path=path)
     end
-    println("Gnuplot .gp file generated: $(path)")
-    return nothing
+    if isempty(methods(_plot_pcm_makie))
+        error("plot_pcm needs a Makie backend. Run `using CairoMakie` (static figures) or " *
+              "`using GLMakie` (interactive window) and call plot_pcm again.\n" *
+              "Without Makie, write a gnuplot script with `gnuplot_pcm(pcm)`.")
+    end
+    return _plot_pcm_makie(pcm; kwargs...)
+end
+
+
+"""
+    gnuplot_pcm(pcm::local_env; path="pcm.gp", terminal=nothing, output=nothing, run=false) -> String
+
+Write a gnuplot script drawing the point-charge model in 3D (central ion,
+charges coloured by their value, ion–charge bonds and lattice vectors) and
+return its absolute path. Instructions for viewing it are printed.
+
+To view the plot:
+- from a shell: `gnuplot -persist pcm.gp`
+- inside an interactive gnuplot session: `load 'pcm.gp'`
+- directly from Julia: `gnuplot_pcm(pcm; run=true)` (needs `gnuplot` on the `PATH`)
+
+Drag with the mouse to rotate the view in interactive terminals.
+
+# Keywords
+- `path`: file name of the script.
+- `terminal`: gnuplot terminal, e.g. `"qt"`, `"wxt"` or `"pngcairo size 800,700"`;
+  by default gnuplot's own default terminal is used.
+- `output`: output file for file terminals (e.g. `"pcm.png"` with `terminal="pngcairo"`).
+- `run`: launch gnuplot on the script right away.
+"""
+function gnuplot_pcm(pcm::local_env; path::AbstractString="pcm.gp", terminal=nothing, output=nothing, run::Bool=false)::String
+    path = abspath(path)
+    pcs = pcm.cartesian_pointcs
+    qmax = isempty(pcs) ? 1.0 : max(maximum(abs(pc[4]) for pc in pcs), CUTOFF)
+    open(path, "w") do io
+        println(io, "# CEF.jl point-charge model: $(pcm.ion.ion)")
+        println(io, "# View with:  gnuplot -persist $(path)   or, inside gnuplot:  load '$(path)'")
+        isnothing(terminal) || println(io, "set terminal $terminal")
+        isnothing(output) || println(io, "set output '$output'")
+        println(io, "\$ion << EOD\n0 0 0\nEOD")
+        println(io, "\$charges << EOD")
+        for pc in pcs
+            println(io, join(pc, " "))
+        end
+        println(io, "EOD")
+        println(io, "\$lattice << EOD")
+        for v in eachcol(pcm.dlattvecs)
+            println(io, "0 0 0 ", join(v, " "))
+        end
+        println(io, "EOD")
+        println(io, """
+            set title 'Point-charge model: $(pcm.ion.ion)'
+            set xlabel 'x (Å)'; set ylabel 'y (Å)'; set zlabel 'z (Å)'
+            set view equal xyz
+            set ticslevel 0
+            set palette defined (-1 'blue', 0 'grey90', 1 'red')
+            set cbrange [$(-qmax):$(qmax)]
+            set cblabel 'Z (|e|)'
+            splot \$charges using (0):(0):(0):1:2:3 with vectors nohead dt 3 lc rgb 'grey50' notitle, \\
+                  \$lattice every ::0::0 using 1:2:3:4:5:6 with vectors head filled lw 2 lc rgb 'red' title 'a', \\
+                  \$lattice every ::1::1 using 1:2:3:4:5:6 with vectors head filled lw 2 lc rgb 'dark-green' title 'b', \\
+                  \$lattice every ::2::2 using 1:2:3:4:5:6 with vectors head filled lw 2 lc rgb 'blue' title 'c', \\
+                  \$charges using 1:2:3:4 with points pt 7 ps 2 lc palette title 'point charges', \\
+                  \$ion using 1:2:3 with points pt 7 ps 3 lc rgb 'purple' title '$(pcm.ion.ion)'""")
+        isnothing(output) || println(io, "unset output")
+    end
+    gp = Sys.which("gnuplot")
+    if run && !isnothing(gp)
+        Base.run(`$gp -persist $path`; wait=false)
+        @info "Point-charge model written to $path and opened in gnuplot."
+    else
+        msg = "Point-charge model written to $path\n" *
+              "View it with:\n" *
+              "    gnuplot -persist $path          (from a shell)\n" *
+              "    load '$path'                    (inside gnuplot)\n" *
+              "    gnuplot_pcm(pcm; run=true)      (from Julia)"
+        isnothing(gp) && (msg *= "\ngnuplot was not found on your PATH; install it first " *
+                                 "(e.g. `brew install gnuplot` or `sudo apt install gnuplot`).")
+        @info msg
+    end
+    return path
 end
 
 

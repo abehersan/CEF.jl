@@ -179,70 +179,64 @@ function simulate_Escan(NXS::Vector{VEC{2}}, Es::AbstractVector, R::Function=TAS
 end
 
 
+# Shared input handling of the single-crystal neutron routines
+function _xtal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, fname)
+    example = "cef_table(EN=range(-2, 10, 400), T=5.0)"
+    require_columns(dfcalc, (:EN,), fname; example=example)
+    temp = constvar(dfcalc, :T, T, fname; example=example)
+    field = nrow(dfcalc) == 0 ? zeros(3) :
+            first(fieldvec(dfcalc, B, fname; constant=true, default=zeros(3), example=example))
+    E, V = eigen(cef_hamiltonian(ion, cefparams; B=field, method=method))
+    E .-= minimum(E)
+    return E, V, temp
+end
+
+
 """
-    cef_polarizedxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart, T=1.0, B=[0,0,0], resfunc=TAS_resfunc, method=:EO)
+    cef_polarizedxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart, T=nothing, B=nothing, resfunc=TAS_resfunc, method=:EO)
 
 Like [`cef_neutronxsection_crystal!`](@ref) but keeps the nine Cartesian
 components ``\\alpha\\beta`` of the cross section separately, in columns
-`Ixx_CALC`, `Ixy_CALC`, …, `Izz_CALC`.
+`Ixx_CALC`, `Ixy_CALC`, …, `Izz_CALC`. Inputs as in
+[`cef_neutronxsection_crystal!`](@ref).
 """
-function cef_polarizedxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart::Vector{<:Real}, T::Real=1.0, B::Vector{<:Real}=[0.0,0.0,0.0], resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
-    E, V = eigen(cef_hamiltonian(ion,cefparams,B=B,method=method))
-    E .-= minimum(E)
-    NINT = calc_polarizedspectrum_xtal(ion,E,V,Qcart,T)
+function cef_polarizedxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
+                                        Qcart::Vector{<:Real}, T::Union{Real,Nothing}=nothing,
+                                        B::Union{AbstractVector{<:Real},Nothing}=nothing,
+                                        resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
+    E, V, temp = _xtal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, "cef_polarizedxsection_crystal!")
+    NINT = calc_polarizedspectrum_xtal(ion, E, V, Qcart, temp)
     EN = dfcalc.EN
-    Ixx=zeros(length(EN))
-    Ixy=zeros(length(EN))
-    Ixz=zeros(length(EN))
-    Iyx=zeros(length(EN))
-    Iyy=zeros(length(EN))
-    Iyz=zeros(length(EN))
-    Izx=zeros(length(EN))
-    Izy=zeros(length(EN))
-    Izz=zeros(length(EN))
-    @inbounds for i in eachindex(EN)
-        @inbounds for j in eachindex(NINT)
-            E,sxx,sxy,sxz,syx,syy,syz,szx,szy,szz=NINT[j]
-            Ixx[i]+=sxx*resfunc(EN[i],E)
-            Ixy[i]+=sxy*resfunc(EN[i],E)
-            Ixz[i]+=sxz*resfunc(EN[i],E)
-            Iyx[i]+=syx*resfunc(EN[i],E)
-            Iyy[i]+=syy*resfunc(EN[i],E)
-            Iyz[i]+=syz*resfunc(EN[i],E)
-            Izx[i]+=szx*resfunc(EN[i],E)
-            Izy[i]+=szy*resfunc(EN[i],E)
-            Izz[i]+=szz*resfunc(EN[i],E)
+    I = zeros(length(EN), 9)
+    @inbounds for i in eachindex(EN), j in eachindex(NINT)
+        Ej = NINT[j][1]
+        w = resfunc(EN[i], Ej)
+        for k in 1:9
+            I[i, k] += NINT[j][k+1] * w
         end
     end
-    dfcalc[!,:Ixx_CALC]=Ixx
-    dfcalc[!,:Ixy_CALC]=Ixy
-    dfcalc[!,:Ixz_CALC]=Ixz
-    dfcalc[!,:Iyx_CALC]=Iyx
-    dfcalc[!,:Iyy_CALC]=Iyy
-    dfcalc[!,:Iyz_CALC]=Iyz
-    dfcalc[!,:Izx_CALC]=Izx
-    dfcalc[!,:Izy_CALC]=Izy
-    dfcalc[!,:Izz_CALC]=Izz
+    for (k, c) in enumerate((:Ixx_CALC, :Ixy_CALC, :Ixz_CALC, :Iyx_CALC, :Iyy_CALC,
+                             :Iyz_CALC, :Izx_CALC, :Izy_CALC, :Izz_CALC))
+        dfcalc[!, c] = I[:, k]
+    end
     return nothing
 end
 
 
-function cef_polarizedxsection_crystal!(pcm::local_env, dfcalc::DataFrame; Qcart::Vector{<:Real}, T::Real=1.0, B::Vector{<:Real}=[0.0,0.0,0.0], resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
-    if isempty(pcm.cefparams)
-        calc_cefparams!(pcm)
-    end
-    cef_polarizedxsection_crystal!(pcm.ion,pcm.cefparams,dfcalc;Qcart,T,B,resfunc,method)
+function cef_polarizedxsection_crystal!(pcm::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
+    isempty(pcm.cefparams) && calc_cefparams!(pcm)
+    cef_polarizedxsection_crystal!(pcm.ion, pcm.cefparams, dfcalc; kwargs...)
     return nothing
 end
 
 
 """
-    cef_neutronxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart, T=1.0, B=[0,0,0], resfunc=TAS_resfunc, method=:EO)
+    cef_neutronxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart, T=nothing, B=nothing, resfunc=TAS_resfunc, method=:EO)
     cef_neutronxsection_crystal!(pcm::local_env, dfcalc::DataFrame; kwargs...)
 
 Unpolarized magnetic neutron cross section of crystal-field transitions for a
-single crystal, evaluated on the energy-transfer grid in column `dfcalc.EN`
-(meV) and written to a new column `I_CALC` (barn sr⁻¹ meV⁻¹ per ion):
+single crystal, evaluated on the energy-transfer grid in column `EN` (meV) and
+written to a new column `I_CALC` (barn sr⁻¹ meV⁻¹ per ion):
 ```math
 \\frac{d^2\\sigma}{d\\Omega\\,dE} \\propto \\big(g_J F(Q)\\big)^2
 \\sum_{\\alpha\\beta}(\\delta_{\\alpha\\beta}-\\hat Q_\\alpha \\hat Q_\\beta)
@@ -250,66 +244,86 @@ single crystal, evaluated on the energy-transfer grid in column `dfcalc.EN`
 R(E, E_{p'}-E_p).
 ```
 
+# Inputs
+- Column `EN`: energy transfer (meV), required.
+- `T`: temperature (K), keyword `T=…` or a column with a single value.
+- Field (optional, default zero): keyword `B=[Bx, By, Bz]` (Tesla) or columns
+  `Bx`, `By`, `Bz` with a single value.
+
+Build a suitable table with [`cef_table`](@ref), e.g.
+`cef_table(EN=range(-2, 10, 400), T=5.0)`. For several temperatures, loop over
+`groupby(df, :T)`.
+
 # Keywords
 - `Qcart`: scattering vector in Cartesian coordinates (Å⁻¹), e.g. from [`calc_Qcart`](@ref).
-- `T`: temperature (K).
-- `B`: external field (Tesla).
 - `resfunc`: resolution function `(E, Epeak) -> weight`, see [`CEF.TAS_resfunc`](@ref).
 - `method`: Stevens-operator convention, see [`cef_hamiltonian`](@ref).
 """
-function cef_neutronxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart::Vector{<:Real}, T::Real=1.0, B::Vector{<:Real}=[0.0,0.0,0.0], resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
-    E, V = eigen(cef_hamiltonian(ion,cefparams,B=B,method=method))
-    E .-= minimum(E)
-    NINT = calc_neutronspectrum_xtal(ion,E,V,Qcart,T)
-    EN = dfcalc.EN
-    II = round.(simulate_Escan(NINT, EN, resfunc),digits=SDIG)
-    dfcalc[!, :I_CALC] = II
+function cef_neutronxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
+                                      Qcart::Vector{<:Real}, T::Union{Real,Nothing}=nothing,
+                                      B::Union{AbstractVector{<:Real},Nothing}=nothing,
+                                      resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
+    E, V, temp = _xtal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, "cef_neutronxsection_crystal!")
+    NINT = calc_neutronspectrum_xtal(ion, E, V, Qcart, temp)
+    dfcalc[!, :I_CALC] = round.(simulate_Escan(NINT, dfcalc.EN, resfunc), digits=SDIG)
     return nothing
 end
 
 
-function cef_neutronxsection_crystal!(pcm::local_env, dfcalc::DataFrame; Qcart::Vector{<:Real}, T::Real=1.0, B::Vector{<:Real}=[0.0,0.0,0.0], resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
-    if isempty(pcm.cefparams)
-        calc_cefparams!(pcm)
-    end
-    cef_neutronxsection_crystal!(pcm.ion,pcm.cefparams,dfcalc;Qcart,T,B,resfunc,method)
+function cef_neutronxsection_crystal!(pcm::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
+    isempty(pcm.cefparams) && calc_cefparams!(pcm)
+    cef_neutronxsection_crystal!(pcm.ion, pcm.cefparams, dfcalc; kwargs...)
     return nothing
 end
 
 
 """
-    cef_neutronxsection_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Q, T=1.0, resfunc=TAS_resfunc, method=:EO)
+    cef_neutronxsection_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Q=nothing, T=nothing, resfunc=TAS_resfunc, method=:EO)
     cef_neutronxsection_powder!(pcm::local_env, dfcalc::DataFrame; kwargs...)
 
-Powder-averaged unpolarized magnetic neutron cross section at momentum transfer
-`Q` (Å⁻¹), in zero field. The orientational average replaces the polarization
-factor by ``\\tfrac{2}{3}\\delta_{\\alpha\\beta}``. The energy-transfer grid is
-read from `dfcalc.EN` (meV) and the result written to a new column `I_CALC`.
+Powder-averaged unpolarized magnetic neutron cross section in zero field. The
+orientational average replaces the polarization factor by
+``\\tfrac{2}{3}\\delta_{\\alpha\\beta}``. The result is written to a new column
+`I_CALC`.
+
+# Inputs
+- Column `EN`: energy transfer (meV), required.
+- `Q`: momentum transfer (Å⁻¹), keyword `Q=…` or a column with a single value.
+- `T`: temperature (K), keyword `T=…` or a column with a single value.
+
+Build a suitable table with [`cef_table`](@ref), e.g.
+`cef_table(EN=range(-12, 12, 300), Q=2.55, T=10.0)`. For several `Q` or `T`
+values, loop over `groupby(df, [:Q, :T])`.
 
 # Examples
 ```julia
 yb  = single_ion("Yb3+")
 blm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5, "B60" => 6.412e-7, "B66" => -8.324e-6))
-df  = DataFrame(EN = range(-12, 12, 300))
-cef_neutronxsection_powder!(yb, blm, df; Q = 2.55, T = 10.0)
+df  = cef_table(EN = range(-12, 12, 300), Q = 2.55, T = [10.0, 50.0, 200.0])
+for g in groupby(df, :T)
+    cef_neutronxsection_powder!(yb, blm, g)
+end
 ```
 """
-function cef_neutronxsection_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Q::Real, T::Real=1.0, resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
-    E, V = eigen(cef_hamiltonian(ion,cefparams;method=method))
+function cef_neutronxsection_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
+                                     Q::Union{Real,Nothing}=nothing, T::Union{Real,Nothing}=nothing,
+                                     resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
+    fname = "cef_neutronxsection_powder!"
+    example = "cef_table(EN=range(-12, 12, 300), Q=2.55, T=10.0)"
+    require_columns(dfcalc, (:EN,), fname; example=example)
+    q = constvar(dfcalc, :Q, Q, fname; example=example)
+    temp = constvar(dfcalc, :T, T, fname; example=example)
+    E, V = eigen(cef_hamiltonian(ion, cefparams; method=method))
     E .-= minimum(E)
-    NINT = calc_neutronspectrum_powd(ion,E,V,Q,T)
-    EN = dfcalc.EN
-    II = round.(simulate_Escan(NINT, EN, resfunc),digits=SDIG)
-    dfcalc[!, :I_CALC] = II
+    NINT = calc_neutronspectrum_powd(ion, E, V, q, temp)
+    dfcalc[!, :I_CALC] = round.(simulate_Escan(NINT, dfcalc.EN, resfunc), digits=SDIG)
     return nothing
 end
 
 
-function cef_neutronxsection_powder!(pcm::local_env, dfcalc::DataFrame; Q::Real, T::Real=1.0, resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
-    if isempty(pcm.cefparams)
-        calc_cefparams!(pcm)
-    end
-    cef_neutronxsection_powder!(pcm.ion,pcm.cefparams,dfcalc;Q,T,resfunc,method)
+function cef_neutronxsection_powder!(pcm::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
+    isempty(pcm.cefparams) && calc_cefparams!(pcm)
+    cef_neutronxsection_powder!(pcm.ion, pcm.cefparams, dfcalc; kwargs...)
     return nothing
 end
 

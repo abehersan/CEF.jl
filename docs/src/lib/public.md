@@ -37,6 +37,7 @@ calc_cefparams!
 lattice_vectors
 tesseral_harmonics
 plot_pcm
+gnuplot_pcm
 ```
 
 ## Rotations of CEF parameters
@@ -44,6 +45,12 @@ plot_pcm
 ```@docs
 rotate_blm
 get_euler_angles
+```
+
+## Input tables
+
+```@docs
+cef_table
 ```
 
 ## Thermodynamics

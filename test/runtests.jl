@@ -88,33 +88,99 @@ end
         @test_throws ArgumentError custom_ion("bad", 0.7)
     end
 
+    @testset "Spin operators follow the textbook convention" begin
+        for J in (1/2, 1, 3/2, 7/2, 15/2)
+            Jx, Jy, Jz, Jp, Jm = (spin_operators(J, a) for a in ("x", "y", "z", "+", "-"))
+            mJ = -J:J
+            @test Jx * Jy - Jy * Jx ≈ im * Jz
+            @test Jy * Jz - Jz * Jy ≈ im * Jx
+            @test Jz * Jx - Jx * Jz ≈ im * Jy
+            @test Jp ≈ Jx + im * Jy
+            @test Jm ≈ Jp'
+            @test Jz ≈ Diagonal(mJ)
+            # J+|m> = sqrt(J(J+1) - m(m+1)) |m+1>
+            for (k, m) in enumerate(mJ[1:end-1])
+                ket = zeros(Int(2J + 1)); ket[k] = 1
+                target = zeros(Int(2J + 1)); target[k+1] = sqrt(J * (J + 1) - m * (m + 1))
+                @test Jp * ket ≈ target
+            end
+        end
+    end
+
     @testset "Stevens operators: explicit (O) vs recursive (EO)" begin
         for ion in RE_IONS
             i = single_ion(ion)
-            for l in (2, 4, 6), m in -l:l
+            for l in 1:6, m in -l:l
                 O = stevens_O(i, l, m)
                 @test isapprox(stevens_EO(i, l, m), O, rtol=1e-10, atol=ATOL * norm(O))
             end
         end
+        # O_2^1 is the operator equivalent of xz: (Jz Jx + Jx Jz)/2
+        yb = single_ion("Yb3+")
+        @test stevens_O(yb, 2, 1) ≈ (yb.Jz * yb.Jx + yb.Jx * yb.Jz) / 2
+        @test stevens_O(yb, 2, -2) ≈ yb.Jx * yb.Jy + yb.Jy * yb.Jx
     end
 
     @testset "Wigner D matrices are unitary" begin
         for l in (2, 4, 6), α in 0:0.4:2π, β in 0:0.3:π
             D = CEF.wigner_D(l, α, β, 0.0)
-            @test D' * D ≈ I atol = 1e-6
+            @test D' * D ≈ I atol = 1e-10
         end
     end
 
-    @testset "Rotation of CEF parameters preserves the spectrum" begin
+    @testset "Euler angles" begin
+        for v in ([1.0, 1, 1], [1.0, -2, 0.5], [0.3, 0.4, -1.0], [0.0, 0, 1], [0.0, 0, -2], [1.0, 0, 0], [0.0, -3, 0])
+            α, β, γ = get_euler_angles(v)
+            @test γ == 0.0
+            @test CEF.ZYZ_rotmatrix(α, β, γ) * [0, 0, 1] ≈ v / norm(v)
+        end
+        @test all(rad2deg.(get_euler_angles([1.0, 1, 1])[1:2]) .≈ (45.0, acosd(1 / sqrt(3))))
+        @test get_euler_angles([0.0, 0, 0]) == (0.0, 0.0, 0.0)
+    end
+
+    @testset "Rotation of CEF parameters" begin
         blm = test_blm()
+        yb = single_ion("Yb3+")
+        Jv(n) = n[1] * yb.Jx + n[2] * yb.Jy + n[3] * yb.Jz
+        # Unitary: the spectrum is unchanged
         for ion in ("Ce3+", "Er3+", "Yb3+")
             i = single_ion(ion)
             E0 = eigvals(cef_hamiltonian(i, blm))
             for α in 0:0.7:2π, β in 0:0.5:π
-                E = eigvals(cef_hamiltonian(i, rotate_blm(blm, α, β, 0.0)))
-                @test E ≈ E0 atol = 1e-5    # wigner_D rounds to SDIG = 7 digits
+                @test eigvals(cef_hamiltonian(i, rotate_blm(blm, α, β, 0.3))) ≈ E0 atol = 1e-9
             end
         end
+        # Quantization axis: an axial term B20*O20 along z becomes B20*(3(n·J)^2 - J(J+1))
+        # with n = R^T z the old z axis expressed in the rotated frame
+        for (α, β, γ) in ((0.3, 1.1, -0.4), (2.0, 0.7, 0.0), (-1.2, 2.9, 1.5))
+            R = CEF.ZYZ_rotmatrix(α, β, γ)
+            H = Matrix(cef_hamiltonian(yb, rotate_blm(blm_dframe(Dict("B20" => 1.0)), α, β, γ)))
+            n = R' * [0, 0, 1.0]
+            @test H ≈ 3 * Jv(n)^2 - yb.J * (yb.J + 1) * I atol = 1e-9
+        end
+        # With get_euler_angles(v), z' ∥ v: a field along z' equals a field along v
+        for v in ([1.0, 1, 1], [1.0, -2, 0.5], [0.3, 0.4, -1.0]), γ in (0.0, 0.8)
+            α, β, _ = get_euler_angles(v)
+            blm_v = rotate_blm(blm, α, β, γ)
+            E1 = eigvals(cef_hamiltonian(yb, blm_v; B=[0, 0, 2.5]))
+            E2 = eigvals(cef_hamiltonian(yb, blm; B=2.5 * v / norm(v)))
+            @test E1 ≈ E2 atol = 1e-9
+            # Moment along z' in the rotated frame equals the moment along v
+            for method in (:O, :EO)
+                df1 = cef_table(B=[1.0, 4.0], direction=[0, 0, 1], T=3.0)
+                df2 = cef_table(B=[1.0, 4.0], direction=v, T=3.0)
+                Mz = Float64[]; Mv = Float64[]
+                for (r1, r2) in zip(eachrow(df1), eachrow(df2))
+                    push!(Mz, CEF.thermal_moment(yb, rotate_blm(blm, α, β, γ; method=method), [r1.Bx, r1.By, r1.Bz], 3.0; method=method)[3])
+                    push!(Mv, dot(CEF.thermal_moment(yb, blm, [r2.Bx, r2.By, r2.Bz], 3.0; method=method), v / norm(v)))
+                end
+                @test Mz ≈ Mv atol = 1e-9
+            end
+        end
+        # Inverse rotation restores the parameters
+        back = rotate_blm(rotate_blm(blm, 0.3, 1.1, -0.4), 0.4, -1.1, -0.3)
+        B0 = Dict((r.l, r.m) => r.B for r in eachrow(blm))
+        @test all(isapprox(r.B, get(B0, (r.l, r.m), 0.0); atol=1e-12) for r in eachrow(back))
     end
 
     @testset "Tesseral harmonics are orthonormal" begin
@@ -178,8 +244,7 @@ end
             end
         end
         Hdirect = melem(V)
-        # CEF.jl works in the complex-conjugate representation of J (see spin_operators)
-        @test maximum(abs.(Hcode - conj(Hdirect))) < 1e-3 * maximum(abs.(Hdirect))
+        @test maximum(abs.(Hcode - Hdirect)) < 1e-3 * maximum(abs.(Hdirect))
         @test eigvals(Hermitian(Hcode)) ≈ eigvals(Hermitian(Hdirect)) rtol = 1e-3
     end
 
@@ -215,6 +280,97 @@ end
         cef_entropy_speclevels!(yb, blm, df2; levels=1:4)   # two lowest Kramers doublets
         @test df2.SM_CALC[end] ≈ CEF.Rg * log(4 / 2) rtol = 1e-2
         @test_throws ArgumentError cef_entropy_speclevels!(yb, blm, df2; levels=1:9)
+    end
+
+    @testset "cef_table" begin
+        df = cef_table(B=0:0.5:2, direction=[0, 3, 4], T=[2.0, 5.0])
+        @test names(df) == ["T", "B", "Bx", "By", "Bz"]
+        @test nrow(df) == 10
+        @test df.By ≈ 0.6 .* df.B && df.Bz ≈ 0.8 .* df.B && all(iszero, df.Bx)
+        @test names(cef_table(EN=-1:1, Q=2.0, T=5)) == ["T", "Q", "EN"]
+        @test nrow(cef_table(T=1:300)) == 300
+        @test_throws ArgumentError cef_table(direction=[0, 0, 1])
+        @test_throws ArgumentError cef_table(B=1.0, direction=[0, 0, 0])
+        @test_throws ArgumentError cef_table()
+    end
+
+    @testset "Inputs from columns or keywords" begin
+        yb = single_ion("Yb3+")
+        blm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5, "B66" => -8.324e-6))
+
+        # Magnetization: T from a column or from the keyword gives the same result
+        d1 = cef_table(B=range(0, 8, 9), direction=[0, 0, 1], T=2.0)
+        d2 = select(d1, Not(:T))
+        cef_magneticmoment_crystal!(yb, blm, d1)
+        cef_magneticmoment_crystal!(yb, blm, d2; T=2.0)
+        @test d1.M_CALC ≈ d2.M_CALC
+        # ... and the error messages name what is missing
+        @test_throws "needs `T`, either as a DataFrame column or as the keyword `T=…`" cef_magneticmoment_crystal!(yb, blm, d2)
+        @test_throws "given both as a DataFrame column and as the keyword" cef_magneticmoment_crystal!(yb, blm, d1; T=2.0)
+        @test_throws "needs the DataFrame column(s) `Bx`, `By`, `Bz`" cef_magneticmoment_crystal!(yb, blm, cef_table(T=2.0))
+        @test_throws "Tip: build the table with `cef_table`" cef_magneticmoment_powder!(yb, blm, cef_table(T=2.0))
+
+        # Powder magnetization: continuous in the molecular-field constant
+        dp = cef_table(B=[0.5, 3.0], T=[2.0, 10.0])
+        cef_magneticmoment_powder!(yb, blm, dp)
+        m0 = copy(dp.M_CALC)
+        cef_magneticmoment_powder!(yb, blm, dp; NJ=1e-9)
+        @test dp.M_CALC ≈ m0 rtol = 1e-6
+        # and equal to the mean of the three crystal directions without NJ
+        mean3 = zeros(nrow(dp))
+        for n in ([1, 0, 0], [0, 1, 0], [0, 0, 1])
+            dc = transform(dp, :B => (b -> b .* n[1]) => :Bx, :B => (b -> b .* n[2]) => :By, :B => (b -> b .* n[3]) => :Bz)
+            cef_magneticmoment_crystal!(yb, blm, dc)
+            mean3 .+= dc.M_CALC ./ 3
+        end
+        @test m0 ≈ mean3
+
+        # Susceptibility: field keyword or per-row field columns
+        s1 = cef_table(T=1:5:200, B=0.1, direction=[1, 1, 0])
+        s2 = select(s1, :T)
+        cef_susceptibility_crystal!(yb, blm, s1)
+        cef_susceptibility_crystal!(yb, blm, s2; B=0.1 .* [1, 1, 0] ./ sqrt(2))
+        @test s1.CHI_CALC ≈ s2.CHI_CALC
+        @test_throws "needs the magnetic field" cef_susceptibility_crystal!(yb, blm, cef_table(T=1:10))
+        @test_throws "needs `T`" cef_susceptibility_powder!(yb, blm, DataFrame(Temp=1:10))
+
+        # Neutron spectra: constant T/Q from the table, or a groupby loop
+        n1 = cef_table(EN=range(-5, 40, 91), Q=2.55, T=10.0)
+        n2 = select(n1, :EN)
+        cef_neutronxsection_powder!(yb, blm, n1)
+        cef_neutronxsection_powder!(yb, blm, n2; Q=2.55, T=10.0)
+        @test n1.I_CALC == n2.I_CALC
+        n3 = cef_table(EN=range(-5, 40, 91), Q=2.55, T=[10.0, 100.0])
+        @test_throws "needs a single value of `T`" cef_neutronxsection_powder!(yb, blm, n3)
+        for g in groupby(n3, :T)
+            cef_neutronxsection_powder!(yb, blm, g)
+        end
+        @test n3[n3.T .== 10.0, :I_CALC] == n1.I_CALC
+        @test_throws "needs `Q`" cef_neutronxsection_powder!(yb, blm, cef_table(EN=0:1, T=5))
+
+        # Entropy: a constant field may come from the table
+        e1 = cef_table(T=range(0.1, 50, 200), B=1.0, direction=[0, 0, 1])
+        e2 = select(e1, :T)
+        cef_entropy!(yb, blm, e1)
+        cef_entropy!(yb, blm, e2; B=[0, 0, 1.0])
+        @test e1.SM_CALC ≈ e2.SM_CALC
+        @test_throws "needs a single field" cef_entropy!(yb, blm, cef_table(T=[1.0, 2.0], B=[0.0, 1.0], direction=[0, 0, 1]))
+    end
+
+    @testset "Point-charge model plotting" begin
+        yb = single_ion("Yb3+")
+        pcm = make_pcm(yb, [4, 4, 6, 90, 90, 120], [[0.3, 0, 0, -2.0], [0, 0.3, 0, -2.0], [0, 0, 0.4, 1.0]])
+        # Without a Makie backend loaded, plot_pcm explains what to do
+        if isnothing(Base.get_extension(CEF, :CEFMakieExt))
+            @test_throws "using CairoMakie" plot_pcm(pcm)
+        end
+        mktempdir() do dir
+            path = gnuplot_pcm(pcm; path=joinpath(dir, "pcm.gp"))
+            @test isfile(path) && isabspath(path)
+            script = read(path, String)
+            @test occursin("splot \$charges", script)
+            @test count(==('\n'), split(script, "\$charges << EOD")[2] |> x -> split(x, "EOD")[1]) == 4
+        end
     end
 
 end

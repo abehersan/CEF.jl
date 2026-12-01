@@ -2,7 +2,7 @@
 
 julia_version = "1.13.2"
 manifest_format = "2.1"
-project_hash = "f29f08ea0c8e9df93a2c2a567e1fba18eba1f21f"
+project_hash = "b3cb627821cc4dfd89cd38a6d651adebca8e670d"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
@@ -13,10 +13,16 @@ uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 version = "1.11.0"
 
 [[deps.CEF]]
-deps = ["DataFrames", "DataFramesMeta", "LinearAlgebra", "OffsetArrays", "Printf", "StaticArrays", "Statistics", "Trapz"]
+deps = ["DataFrames", "DataFramesMeta", "LinearAlgebra", "Printf", "StaticArrays", "Statistics", "Trapz"]
 path = "."
 uuid = "a0ebe571-4eea-4bd0-90ac-e9ca257b9c48"
 version = "0.2.0-DEV"
+
+    [deps.CEF.extensions]
+    CEFMakieExt = "Makie"
+
+    [deps.CEF.weakdeps]
+    Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 
 [[deps.Chain]]
 git-tree-sha1 = "765487f32aeece2cf28aa7038e29c31060cb5a69"
@@ -163,18 +169,6 @@ git-tree-sha1 = "d9d20d6eb2a3290ba5c70a1c013b45305cc39c9e"
 registries = "General"
 uuid = "e1d29d7a-bbdc-5cf2-9ac0-f12de2c33e28"
 version = "1.2.1"
-
-[[deps.OffsetArrays]]
-git-tree-sha1 = "750d0f2b5aac238d50dfee5f7a44fae3175a3305"
-registries = "General"
-uuid = "6fe1bfb0-de20-5000-8ca7-80f57d26f881"
-version = "1.18.0"
-
-    [deps.OffsetArrays.extensions]
-    OffsetArraysAdaptExt = "Adapt"
-
-    [deps.OffsetArrays.weakdeps]
-    Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]

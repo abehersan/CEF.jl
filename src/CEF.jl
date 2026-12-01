@@ -50,7 +50,7 @@ export re_hundsrules
 
 include("./cef_pcm.jl")
 export local_env
-export make_pcm, plot_pcm
+export make_pcm, plot_pcm, gnuplot_pcm
 export lattice_vectors
 export tesseral_harmonics
 export calc_cefparams!
@@ -61,6 +61,9 @@ export SOPHE_grid
 include("./cef_utils.jl")
 export blm_dframe
 export get_alm!
+
+include("./cef_tables.jl")
+export cef_table
 
 include("./cef_system.jl")
 export print_cef_diagonalization
