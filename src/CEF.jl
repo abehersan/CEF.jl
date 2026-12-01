@@ -1,3 +1,13 @@
+"""
+    CEF
+
+Crystal-electric-field (CEF) calculations for rare-earth ions in paramagnetic
+materials: Stevens-operator Hamiltonians, point-charge models, thermodynamics
+(heat capacity, entropy, magnetization, susceptibility) and magnetic neutron
+scattering cross sections.
+
+Energies are in meV, temperatures in K, fields in Tesla and lengths in Å.
+"""
 module CEF
 
 using DataFrames
@@ -24,11 +34,12 @@ const HERMITIANC64 = Hermitian{ComplexF64, Matrix{ComplexF64}}
 
 # physical constants
 const meV_per_K = 0.086173332621451774  # divide E in meV by meV_per_K to get E in K
-const mu0 = 1.25663706212e-6            # [N/A]
-const muB = 0.057883738013331           # [meV/T]
-const kB = 0.08617333262                # [meV/K]
-const NA = 6.02214076e23                # Avogadro constant, [1/mol]
-const Rg = 8.314462618                  # Ideal gas constant, [J/mol/K]
+const mu0 = 1.25663706212e-6            # ( N/A )
+const muB = 0.057883738013331           # ( meV/T )
+const kB = 0.08617333262                # ( meV/K )
+const NA = 6.02214076e23                # Avogadro constant, ( 1/mol )
+const Rg = 8.314462618                  # Ideal gas constant, ( J/mol/K )
+const CC = 0.07265                      # Cross-section unit factor (barn)
 
 include("./single_ion.jl")
 export single_ion
@@ -39,14 +50,20 @@ export re_hundsrules
 
 include("./cef_pcm.jl")
 export local_env
-export ligand_field
+export make_pcm, plot_pcm, gnuplot_pcm
 export lattice_vectors
 export tesseral_harmonics
 export calc_cefparams!
 
+include("./powder_grid.jl")
+export SOPHE_grid
+
 include("./cef_utils.jl")
 export blm_dframe
 export get_alm!
+
+include("./cef_tables.jl")
+export cef_table
 
 include("./cef_system.jl")
 export print_cef_diagonalization
@@ -62,7 +79,7 @@ include("./cef_entropy.jl")
 export cef_entropy!
 export cef_entropy_speclevels!
 
-include("./cef_magnetization.jl")
+include("./cef_magneticmoment.jl")
 export cef_magneticmoment_crystal!
 export cef_magneticmoment_powder!
 
@@ -73,12 +90,14 @@ export cef_susceptibility_powder!
 include("./cef_neutronxsection.jl")
 export cef_neutronxsection_crystal!
 export cef_neutronxsection_powder!
+export dipolar_formfactor
+export calc_Qcart, calc_polmatrix
+export gauss, lorentz
 
 include("./cef_rotation.jl")
 export get_euler_angles
 export rotate_blm
 
 include("./cef_rpa.jl")
-export calc_chi0
 
 end

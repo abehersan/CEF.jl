@@ -1,106 +1,376 @@
 using CEF
-using LinearAlgebra, Random, Test
+using DataFrames
+using LinearAlgebra
+using Test
 
-const PREC::Float64 = 1.0e-7
-const SDIG::Int64 = 7
+const ATOL = 1.0e-7
+const RE_IONS = ["Ce3+", "Pr3+", "Nd3+", "Pm3+", "Sm3+", "Tb3+", "Dy3+", "Ho3+", "Er3+", "Tm3+", "Yb3+"]
+const AHC = 1.43996e4          # e^2/(4πϵ0) in meV Å
+const A0 = 0.52917721067       # Bohr radius in Å
 
-"""
-    test_mcphase()
-
-Returns true if extended Stevens operators for up to J=7/2 are equal to the
-operators tabulated in the mcphase manual up to a numerical precision set by PREC.
-"""
-function test_mcphase()::Bool
-    ions = ["Ce3+", "Pr3+", "Nd3+", "Pm3+", "Sm3+", "Tb3+", "Dy3+", "Ho3+", "Er3+", "Tm3+", "Yb3+"]
-    for ion in ions
-        for l in [2, 4, 6]
-            for m in -l:1:l
-                @assert isapprox(CEF.stevens_EO(ion, l, m), CEF.stevens_O(ion, l, m), atol=PREC)
-            end
-        end
+# Deterministic "random" Stevens parameters for every (l, m) with l = 2, 4, 6.
+function test_blm()
+    d = Dict{String, Float64}()
+    for l in (2, 4, 6), m in -l:l
+        key = m < 0 ? "B$(l)m$(abs(m))" : "B$(l)$(m)"
+        d[key] = 0.1 * sin(7.3 * l + 1.7 * m + 0.4) / 10.0^(l - 2)
     end
-    return true
+    return blm_dframe(d)
 end
 
-
-"""
-    wignerD_unitary()
-
-Test whether the Wigner D matrix is unitary for Euler angles alpha and beta
-in 0, 2pi an 0, pi respectively.
-Values of l in [2, 4, 6] are tested since are most relevant for spectroscopy.
-"""
-function wignerD_unitary()::Bool
-    for l in [2, 4, 6]
-        for alpha in 0:0.05:2pi
-            for beta in 0:0.05:pi
-                @assert isunitary(CEFOracle.wigner_D(l, alpha, beta, 0))
-            end
-        end
-    end
-    return true
+# Midpoint quadrature grid on the unit sphere.
+function sphere_grid(nθ, nφ)
+    θs = ((1:nθ) .- 0.5) .* (π / nθ)
+    φs = ((1:nφ) .- 0.5) .* (2π / nφ)
+    w = [sin(θ) * (π / nθ) * (2π / nφ) for θ in θs, φ in φs]
+    x = [sin(θ) * cos(φ) for θ in θs, φ in φs]
+    y = [sin(θ) * sin(φ) for θ in θs, φ in φs]
+    z = [cos(θ) for θ in θs, φ in φs]
+    return x, y, z, w
 end
 
-
-"""
-    rotation_invariance_eigenvalues()
-
-Upon rotation of the CEF Hamiltonian, the calculated eigenvalues (and
-eigenvectors up to a phase factor) should remain invariant.
-This assertion is made for a particular case of CEF Hamiltonian rotated
-by Euler angles alpha and beta in 0, 2pi and 0, pi respectively
-"""
-function rotation_invariance_eigenvalues(; seed=777)::Bool
-    rng = MersenneTwister(seed)
-    ions = ["Ce3+", "Pr3+", "Nd3+", "Pm3+", "Sm3+", "Tb3+", "Dy3+", "Ho3+", "Er3+", "Tm3+", "Yb3+"]
-    bfactors = blm_dframe(Dict(
-                    "B2m2"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B2m1"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B20"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B21"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B22"=>     rand(rng, -0.1:1e-7:0.1),
-
-                    "B4m4"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B4m3"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B4m2"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B4m1"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B40"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B41"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B42"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B43"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B44"=>     rand(rng, -0.1:1e-7:0.1),
-
-                    "B6m6"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B6m5"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B6m4"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B6m3"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B6m2"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B6m1"=>    rand(rng, -0.1:1e-7:0.1),
-                    "B60"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B61"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B62"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B63"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B64"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B65"=>     rand(rng, -0.1:1e-7:0.1),
-                    "B66"=>     rand(rng, -0.1:1e-7:0.1),
-    ))
-    for ion in ions
-        mag_ion = single_ion(ion)
-        evals_0 = eigvals(cef_hamiltonian(mag_ion, bfactors)) # original eigenvalues
-        for alpha in 0:0.05:2pi
-            for beta in 0:0.05:pi
-                # calculate eigenvalues of system in rotated coordinate frame
-                # they should be the same as in the non-rotated system
-                @assert isapprox(eigvals(cef_hamiltonian(mag_ion, rotate_blm(bfactors, alpha, beta, 0))), evals_0, atol=PREC)
-            end
-        end
+# Associated Legendre function P_l^m(x), m ≥ 0, without Condon–Shortley phase.
+function legendre_plm(l, m, x)
+    pmm = 1.0
+    s = sqrt(1 - x^2)
+    for i in 1:m
+        pmm *= (2i - 1) * s
     end
-    return true
+    l == m && return pmm
+    pm1 = x * (2m + 1) * pmm
+    l == m + 1 && return pm1
+    for ll in m+2:l
+        pmm, pm1 = pm1, (x * (2ll - 1) * pm1 - (ll + m - 1) * pmm) / (ll - m)
+    end
+    return pm1
+end
+
+# Complex spherical harmonic with Condon–Shortley phase.
+function ylm(l, m, x, y, z)
+    am = abs(m)
+    φ = atan(y, x)
+    v = (-1)^am * sqrt((2l + 1) / (4π) * factorial(l - am) / factorial(l + am)) *
+        legendre_plm(l, am, z) * cis(am * φ)
+    return m >= 0 ? v : (-1)^am * conj(v)
 end
 
 
 @testset "CEF.jl" begin
-    @test test_mcphase()
-    @test wignerD_unitary()
-    @test rotation_invariance_eigenvalues()
+
+    @testset "Ion data and Hund's rules" begin
+        for ion in RE_IONS
+            i = single_ion(ion)
+            h = re_hundsrules(ion)
+            @test i.J == h.J
+            @test i.gj ≈ h.gJ atol = 1e-12
+            @test size(i.Jz) == (Int(2i.J + 1), Int(2i.J + 1))
+            J2 = i.Jx^2 + i.Jy^2 + i.Jz^2
+            @test J2 ≈ i.J * (i.J + 1) * I
+            ion == "Pm3+" && continue                # no tabulated form factor for Pm3+
+            @test dipolar_formfactor(i, 0.0) ≈ 1.0 atol = 0.02
+        end
+        @test re_hundsrules("Gd3+") == (n=7, S=7//2, L=0, J=7//2, gJ=2.0)
+        @test re_hundsrules("Eu3+").J == 0 && isnan(re_hundsrules("Eu3+").gJ)
+        @test re_hundsrules("Ce4+").n == 0
+        @test_throws ArgumentError re_hundsrules("Xx3+")
+        @test_throws ArgumentError single_ion("Gd3+")
+        @test_throws ArgumentError spin_operators(0.3, "z")
+    end
+
+    @testset "custom_ion" begin
+        s = custom_ion("Seff", 1/2; gj=4.0)
+        @test s.J == 1//2
+        @test s.C2 ≈ -0.5
+        @test dipolar_formfactor(s, 3.0) ≈ 1.0
+        # Zeeman splitting of an effective spin-1/2: gμB B
+        E = eigvals(cef_hamiltonian(s, DataFrame(B=Float64[], l=Int[], m=Int[]); B=[0.0, 0.0, 1.0]))
+        @test E[2] - E[1] ≈ 4.0 * CEF.muB
+        @test_throws ArgumentError custom_ion("bad", 0.7)
+    end
+
+    @testset "Spin operators follow the textbook convention" begin
+        for J in (1/2, 1, 3/2, 7/2, 15/2)
+            Jx, Jy, Jz, Jp, Jm = (spin_operators(J, a) for a in ("x", "y", "z", "+", "-"))
+            mJ = -J:J
+            @test Jx * Jy - Jy * Jx ≈ im * Jz
+            @test Jy * Jz - Jz * Jy ≈ im * Jx
+            @test Jz * Jx - Jx * Jz ≈ im * Jy
+            @test Jp ≈ Jx + im * Jy
+            @test Jm ≈ Jp'
+            @test Jz ≈ Diagonal(mJ)
+            # J+|m> = sqrt(J(J+1) - m(m+1)) |m+1>
+            for (k, m) in enumerate(mJ[1:end-1])
+                ket = zeros(Int(2J + 1)); ket[k] = 1
+                target = zeros(Int(2J + 1)); target[k+1] = sqrt(J * (J + 1) - m * (m + 1))
+                @test Jp * ket ≈ target
+            end
+        end
+    end
+
+    @testset "Stevens operators: explicit (O) vs recursive (EO)" begin
+        for ion in RE_IONS
+            i = single_ion(ion)
+            for l in 1:6, m in -l:l
+                O = stevens_O(i, l, m)
+                @test isapprox(stevens_EO(i, l, m), O, rtol=1e-10, atol=ATOL * norm(O))
+            end
+        end
+        # O_2^1 is the operator equivalent of xz: (Jz Jx + Jx Jz)/2
+        yb = single_ion("Yb3+")
+        @test stevens_O(yb, 2, 1) ≈ (yb.Jz * yb.Jx + yb.Jx * yb.Jz) / 2
+        @test stevens_O(yb, 2, -2) ≈ yb.Jx * yb.Jy + yb.Jy * yb.Jx
+    end
+
+    @testset "Wigner D matrices are unitary" begin
+        for l in (2, 4, 6), α in 0:0.4:2π, β in 0:0.3:π
+            D = CEF.wigner_D(l, α, β, 0.0)
+            @test D' * D ≈ I atol = 1e-10
+        end
+    end
+
+    @testset "Euler angles" begin
+        for v in ([1.0, 1, 1], [1.0, -2, 0.5], [0.3, 0.4, -1.0], [0.0, 0, 1], [0.0, 0, -2], [1.0, 0, 0], [0.0, -3, 0])
+            α, β, γ = get_euler_angles(v)
+            @test γ == 0.0
+            @test CEF.ZYZ_rotmatrix(α, β, γ) * [0, 0, 1] ≈ v / norm(v)
+        end
+        @test all(rad2deg.(get_euler_angles([1.0, 1, 1])[1:2]) .≈ (45.0, acosd(1 / sqrt(3))))
+        @test get_euler_angles([0.0, 0, 0]) == (0.0, 0.0, 0.0)
+    end
+
+    @testset "Rotation of CEF parameters" begin
+        blm = test_blm()
+        yb = single_ion("Yb3+")
+        Jv(n) = n[1] * yb.Jx + n[2] * yb.Jy + n[3] * yb.Jz
+        # Unitary: the spectrum is unchanged
+        for ion in ("Ce3+", "Er3+", "Yb3+")
+            i = single_ion(ion)
+            E0 = eigvals(cef_hamiltonian(i, blm))
+            for α in 0:0.7:2π, β in 0:0.5:π
+                @test eigvals(cef_hamiltonian(i, rotate_blm(blm, α, β, 0.3))) ≈ E0 atol = 1e-9
+            end
+        end
+        # Quantization axis: an axial term B20*O20 along z becomes B20*(3(n·J)^2 - J(J+1))
+        # with n = R^T z the old z axis expressed in the rotated frame
+        for (α, β, γ) in ((0.3, 1.1, -0.4), (2.0, 0.7, 0.0), (-1.2, 2.9, 1.5))
+            R = CEF.ZYZ_rotmatrix(α, β, γ)
+            H = Matrix(cef_hamiltonian(yb, rotate_blm(blm_dframe(Dict("B20" => 1.0)), α, β, γ)))
+            n = R' * [0, 0, 1.0]
+            @test H ≈ 3 * Jv(n)^2 - yb.J * (yb.J + 1) * I atol = 1e-9
+        end
+        # With get_euler_angles(v), z' ∥ v: a field along z' equals a field along v
+        for v in ([1.0, 1, 1], [1.0, -2, 0.5], [0.3, 0.4, -1.0]), γ in (0.0, 0.8)
+            α, β, _ = get_euler_angles(v)
+            blm_v = rotate_blm(blm, α, β, γ)
+            E1 = eigvals(cef_hamiltonian(yb, blm_v; B=[0, 0, 2.5]))
+            E2 = eigvals(cef_hamiltonian(yb, blm; B=2.5 * v / norm(v)))
+            @test E1 ≈ E2 atol = 1e-9
+            # Moment along z' in the rotated frame equals the moment along v
+            for method in (:O, :EO)
+                df1 = cef_table(B=[1.0, 4.0], direction=[0, 0, 1], T=3.0)
+                df2 = cef_table(B=[1.0, 4.0], direction=v, T=3.0)
+                Mz = Float64[]; Mv = Float64[]
+                for (r1, r2) in zip(eachrow(df1), eachrow(df2))
+                    push!(Mz, CEF.thermal_moment(yb, rotate_blm(blm, α, β, γ; method=method), [r1.Bx, r1.By, r1.Bz], 3.0; method=method)[3])
+                    push!(Mv, dot(CEF.thermal_moment(yb, blm, [r2.Bx, r2.By, r2.Bz], 3.0; method=method), v / norm(v)))
+                end
+                @test Mz ≈ Mv atol = 1e-9
+            end
+        end
+        # Inverse rotation restores the parameters
+        back = rotate_blm(rotate_blm(blm, 0.3, 1.1, -0.4), 0.4, -1.1, -0.3)
+        B0 = Dict((r.l, r.m) => r.B for r in eachrow(blm))
+        @test all(isapprox(r.B, get(B0, (r.l, r.m), 0.0); atol=1e-12) for r in eachrow(back))
+    end
+
+    @testset "Tesseral harmonics are orthonormal" begin
+        x, y, z, w = sphere_grid(120, 240)
+        for l in 1:6
+            T = Dict(m => tesseral_harmonics.(l, m, x, y, z, 1.0) for m in -l:l)
+            for m in -l:l, mp in -l:l
+                @test sum(T[m] .* T[mp] .* w) ≈ (m == mp) atol = 2e-3
+            end
+        end
+    end
+
+    @testset "Point-charge model" begin
+        yb = single_ion("Yb3+")
+
+        # Single charge on the z axis: closed form for B20
+        q, R = -2.0, 2.3
+        pcm = make_pcm(yb, [1, 1, 1, 90, 90, 90], [[0.0, 0.0, R, q]])
+        calc_cefparams!(pcm)
+        B20 = only(pcm.cefparams[(pcm.cefparams.l .== 2) .& (pcm.cefparams.m .== 0), :B])
+        α, r2, σ2 = yb.stevens_factors[1], yb.rad_wavefunction[1], yb.shielding_factors[1]
+        @test B20 ≈ -AHC * α * (1 - σ2) * r2 * A0^2 * q / (2R^3)
+        # Axial symmetry: only m = 0 parameters survive
+        @test all(pcm.cefparams.m .== 0)
+
+        # Spherical and Cartesian input give the same model (angles stored in radians)
+        r, θ, φ = 2.4, 63.0, 27.0
+        xyz = r .* [sind(θ) * cosd(φ), sind(θ) * sind(φ), cosd(θ)]
+        pc_cart = make_pcm(yb, [1, 1, 1, 90, 90, 90], [[xyz..., -1.0]])
+        pc_sph = make_pcm(yb, [1, 1, 1, 90, 90, 90], [[r, θ, φ, -1.0]]; coords=:spherical)
+        @test pc_cart.cartesian_pointcs[1] ≈ pc_sph.cartesian_pointcs[1]
+        @test pc_cart.spherical_pointcs[1] ≈ pc_sph.spherical_pointcs[1]
+        @test pc_sph.spherical_pointcs[1][2] ≈ deg2rad(θ)
+        calc_cefparams!(pc_cart); calc_cefparams!(pc_sph)
+        @test pc_cart.cefparams.B ≈ pc_sph.cefparams.B
+        @test_throws ArgumentError make_pcm(yb, [1, 1, 1, 90, 90, 90], [[1.0, 0, 0, -1]]; coords=:polar)
+    end
+
+    @testset "Point-charge Hamiltonian vs direct integration (l = 3 electron)" begin
+        # A single electron in an l = 3 shell (no spin-orbit coupling): the CEF
+        # matrix ⟨m|V(r)|m'⟩ is computed by direct angular integration of the
+        # point-charge potential and compared to Σ B_lm O_lm from calc_cefparams!.
+        l = 3
+        x, y, z, w = sphere_grid(150, 300)
+        Y = Dict(m => ylm.(l, m, x, y, z) for m in -l:l)
+        melem(f) = [sum(conj(Y[m]) .* f .* Y[mp] .* w) for m in -l:l, mp in -l:l]
+        f1 = custom_ion("f1", l; gj=1.0, rad_wavefunction=[1.0, 1.0, 1.0])
+        # Single-electron Stevens factors for l = 3
+        f1.stevens_factors = [-2/45, 2/495, -4/3861]
+        pcs = [[2.1, 0.3, 0.9, -2.0], [-0.4, 2.3, -0.5, -1.0], [0.2, -0.6, 2.4, -1.5],
+               [-1.9, -1.1, -0.7, -2.0], [1.0, -1.8, -1.3, -0.5]]
+        pcm = make_pcm(f1, [1, 1, 1, 90, 90, 90], pcs)
+        calc_cefparams!(pcm)
+        Hcode = Matrix(cef_hamiltonian(f1, pcm.cefparams))
+        V = zeros(size(x))
+        for pc in pcs
+            Rv = pc[1:3]; R = norm(Rv); Rh = Rv / R
+            cosγ = x .* Rh[1] .+ y .* Rh[2] .+ z .* Rh[3]
+            for k in (2, 4, 6)
+                V .+= (-pc[4]) * AHC * A0^k / R^(k + 1) .* legendre_plm.(k, 0, cosγ)
+            end
+        end
+        Hdirect = melem(V)
+        @test maximum(abs.(Hcode - Hdirect)) < 1e-3 * maximum(abs.(Hdirect))
+        @test eigvals(Hermitian(Hcode)) ≈ eigvals(Hermitian(Hdirect)) rtol = 1e-3
+    end
+
+    @testset "get_alm!" begin
+        yb = single_ion("Yb3+")
+        df = test_blm()
+        get_alm!(df, yb; shielded=true)
+        for r in eachrow(df)
+            il = r.l ÷ 2
+            @test r.A * yb.stevens_factors[il] * yb.rad_wavefunction[il] * (1 - yb.shielding_factors[il]) ≈ r.B
+        end
+        ce = single_ion("Ce3+")                    # γ_J = 0 for Ce3+
+        get_alm!(df, ce; shielded=false)
+        @test all(isnan, df[df.l .== 6, :A])
+    end
+
+    @testset "Thermodynamics" begin
+        yb = single_ion("Yb3+")
+        blm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5, "B60" => 6.412e-7, "B66" => -8.324e-6))
+        E = eigvals(cef_hamiltonian(yb, blm)); E .-= minimum(E)
+        @test sum(population_factor(E, 30.0)) ≈ 1.0
+        @test partition_function(E, 0.0) == 1.0
+
+        df = DataFrame(T=collect(range(0.05, 2000.0, 20000)))
+        cef_entropy!(yb, blm, df)
+        # S is integrated from T0 ≈ 0, where the Kramers ground doublet already
+        # carries R ln 2: S(∞) - S(T0) = R ln(8/2)
+        @test df.SM_CALC[end] ≈ CEF.Rg * log(8 / 2) rtol = 1e-2
+
+        df2 = DataFrame(T=df.T)
+        cef_entropy_speclevels!(yb, blm, df2; levels=1:8)
+        @test df2.HC_CALC ≈ df.HC_CALC
+        cef_entropy_speclevels!(yb, blm, df2; levels=1:4)   # two lowest Kramers doublets
+        @test df2.SM_CALC[end] ≈ CEF.Rg * log(4 / 2) rtol = 1e-2
+        @test_throws ArgumentError cef_entropy_speclevels!(yb, blm, df2; levels=1:9)
+    end
+
+    @testset "cef_table" begin
+        df = cef_table(B=0:0.5:2, direction=[0, 3, 4], T=[2.0, 5.0])
+        @test names(df) == ["T", "B", "Bx", "By", "Bz"]
+        @test nrow(df) == 10
+        @test df.By ≈ 0.6 .* df.B && df.Bz ≈ 0.8 .* df.B && all(iszero, df.Bx)
+        @test names(cef_table(EN=-1:1, Q=2.0, T=5)) == ["T", "Q", "EN"]
+        @test nrow(cef_table(T=1:300)) == 300
+        @test_throws ArgumentError cef_table(direction=[0, 0, 1])
+        @test_throws ArgumentError cef_table(B=1.0, direction=[0, 0, 0])
+        @test_throws ArgumentError cef_table()
+    end
+
+    @testset "Inputs from columns or keywords" begin
+        yb = single_ion("Yb3+")
+        blm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5, "B66" => -8.324e-6))
+
+        # Magnetization: T from a column or from the keyword gives the same result
+        d1 = cef_table(B=range(0, 8, 9), direction=[0, 0, 1], T=2.0)
+        d2 = select(d1, Not(:T))
+        cef_magneticmoment_crystal!(yb, blm, d1)
+        cef_magneticmoment_crystal!(yb, blm, d2; T=2.0)
+        @test d1.M_CALC ≈ d2.M_CALC
+        # ... and the error messages name what is missing
+        @test_throws "needs `T`, either as a DataFrame column or as the keyword `T=…`" cef_magneticmoment_crystal!(yb, blm, d2)
+        @test_throws "given both as a DataFrame column and as the keyword" cef_magneticmoment_crystal!(yb, blm, d1; T=2.0)
+        @test_throws "needs the DataFrame column(s) `Bx`, `By`, `Bz`" cef_magneticmoment_crystal!(yb, blm, cef_table(T=2.0))
+        @test_throws "Tip: build the table with `cef_table`" cef_magneticmoment_powder!(yb, blm, cef_table(T=2.0))
+
+        # Powder magnetization: continuous in the molecular-field constant
+        dp = cef_table(B=[0.5, 3.0], T=[2.0, 10.0])
+        cef_magneticmoment_powder!(yb, blm, dp)
+        m0 = copy(dp.M_CALC)
+        cef_magneticmoment_powder!(yb, blm, dp; NJ=1e-9)
+        @test dp.M_CALC ≈ m0 rtol = 1e-6
+        # and equal to the mean of the three crystal directions without NJ
+        mean3 = zeros(nrow(dp))
+        for n in ([1, 0, 0], [0, 1, 0], [0, 0, 1])
+            dc = transform(dp, :B => (b -> b .* n[1]) => :Bx, :B => (b -> b .* n[2]) => :By, :B => (b -> b .* n[3]) => :Bz)
+            cef_magneticmoment_crystal!(yb, blm, dc)
+            mean3 .+= dc.M_CALC ./ 3
+        end
+        @test m0 ≈ mean3
+
+        # Susceptibility: field keyword or per-row field columns
+        s1 = cef_table(T=1:5:200, B=0.1, direction=[1, 1, 0])
+        s2 = select(s1, :T)
+        cef_susceptibility_crystal!(yb, blm, s1)
+        cef_susceptibility_crystal!(yb, blm, s2; B=0.1 .* [1, 1, 0] ./ sqrt(2))
+        @test s1.CHI_CALC ≈ s2.CHI_CALC
+        @test_throws "needs the magnetic field" cef_susceptibility_crystal!(yb, blm, cef_table(T=1:10))
+        @test_throws "needs `T`" cef_susceptibility_powder!(yb, blm, DataFrame(Temp=1:10))
+
+        # Neutron spectra: constant T/Q from the table, or a groupby loop
+        n1 = cef_table(EN=range(-5, 40, 91), Q=2.55, T=10.0)
+        n2 = select(n1, :EN)
+        cef_neutronxsection_powder!(yb, blm, n1)
+        cef_neutronxsection_powder!(yb, blm, n2; Q=2.55, T=10.0)
+        @test n1.I_CALC == n2.I_CALC
+        n3 = cef_table(EN=range(-5, 40, 91), Q=2.55, T=[10.0, 100.0])
+        @test_throws "needs a single value of `T`" cef_neutronxsection_powder!(yb, blm, n3)
+        for g in groupby(n3, :T)
+            cef_neutronxsection_powder!(yb, blm, g)
+        end
+        @test n3[n3.T .== 10.0, :I_CALC] == n1.I_CALC
+        @test_throws "needs `Q`" cef_neutronxsection_powder!(yb, blm, cef_table(EN=0:1, T=5))
+
+        # Entropy: a constant field may come from the table
+        e1 = cef_table(T=range(0.1, 50, 200), B=1.0, direction=[0, 0, 1])
+        e2 = select(e1, :T)
+        cef_entropy!(yb, blm, e1)
+        cef_entropy!(yb, blm, e2; B=[0, 0, 1.0])
+        @test e1.SM_CALC ≈ e2.SM_CALC
+        @test_throws "needs a single field" cef_entropy!(yb, blm, cef_table(T=[1.0, 2.0], B=[0.0, 1.0], direction=[0, 0, 1]))
+    end
+
+    @testset "Point-charge model plotting" begin
+        yb = single_ion("Yb3+")
+        pcm = make_pcm(yb, [4, 4, 6, 90, 90, 120], [[0.3, 0, 0, -2.0], [0, 0.3, 0, -2.0], [0, 0, 0.4, 1.0]])
+        # Without a Makie backend loaded, plot_pcm explains what to do
+        if isnothing(Base.get_extension(CEF, :CEFMakieExt))
+            @test_throws "using CairoMakie" plot_pcm(pcm)
+        end
+        mktempdir() do dir
+            path = gnuplot_pcm(pcm; path=joinpath(dir, "pcm.gp"))
+            @test isfile(path) && isabspath(path)
+            script = read(path, String)
+            @test occursin("splot \$charges", script)
+            @test count(==('\n'), split(script, "\$charges << EOD")[2] |> x -> split(x, "EOD")[1]) == 4
+        end
+    end
+
 end
