@@ -1,3 +1,9 @@
+"""
+    mag_units(units::Symbol) -> Float64
+
+Conversion factor from ``\\mu_B`` per ion to the requested unit system:
+`:ATOMIC` (``\\mu_B``/ion), `:SI` (J T⁻¹ mol⁻¹) or `:CGS` (emu mol⁻¹).
+"""
 function mag_units(units::Symbol)::Float64
     if isequal(units,:SI)
         return 5.5849397            # NA * muB  ( J/T/mol )
@@ -11,6 +17,31 @@ function mag_units(units::Symbol)::Float64
 end
 
 
+"""
+    cef_magneticmoment_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; NJ=0.0, T=1.0, units=:ATOMIC, method=:O, mode=real)
+    cef_magneticmoment_crystal!(pcm::local_env, dfcalc::DataFrame; kwargs...)
+
+Single-crystal magnetization ``M = g_J\\langle \\mathbf{J}\\rangle_T`` for each
+row of `dfcalc`, which must contain field columns `Bx`, `By`, `Bz` (Tesla). The
+result (sum of the ``x, y, z`` components) is written to a new column `M_CALC`.
+
+# Keywords
+- `T`: temperature in K.
+- `NJ`: molecular-field exchange constant (meV); when non-zero the moment is
+  recomputed once in the effective field
+  ``\\mathbf{B}_\\mathrm{eff} = \\mathbf{B} + N_J\\langle\\mathbf{J}\\rangle/(g_J\\mu_B)^2``.
+- `units`: `:ATOMIC` (``\\mu_B``/ion), `:SI` or `:CGS`, see [`CEF.mag_units`](@ref).
+- `method`: Stevens-operator convention, see [`cef_hamiltonian`](@ref).
+- `mode`: function applied to complex expectation values (default `real`).
+
+# Examples
+```julia
+yb  = single_ion("Yb3+")
+blm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5))
+df  = DataFrame(Bx = 0.0, By = 0.0, Bz = range(0, 12, 100))
+cef_magneticmoment_crystal!(yb, blm, df; T = 2.0)
+```
+"""
 function cef_magneticmoment_crystal!(ion::mag_ion,cefparams::DataFrame,dfcalc::DataFrame;NJ::Real=0.0,T::Real=1.0,units::Symbol=:ATOMIC,method::Symbol=:O,mode::Function=real)
     unit_factor=mag_units(units)
     @eachrow! dfcalc begin
@@ -48,6 +79,16 @@ function cef_magneticmoment_crystal!(lfield::local_env,dfcalc::DataFrame;NJ::Rea
 end
 
 
+"""
+    cef_magneticmoment_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; NJ=0.0, T=1.0, units=:ATOMIC, method=:O, mode=real)
+    cef_magneticmoment_powder!(pcm::local_env, dfcalc::DataFrame; kwargs...)
+
+Powder-averaged magnetization, approximated as the mean of the longitudinal
+moments for a field of magnitude `dfcalc.B` (Tesla) applied along ``x``, ``y``
+and ``z``. The result is written to a new column `M_CALC`.
+
+Keywords as in [`cef_magneticmoment_crystal!`](@ref).
+"""
 function cef_magneticmoment_powder!(ion::mag_ion,cefparams::DataFrame,dfcalc::DataFrame;NJ::Real=0.0,T::Real=1.0,units::Symbol=:ATOMIC,method::Symbol=:O,mode::Function=real)
     unit_factor = mag_units(units)
     @eachrow! dfcalc begin

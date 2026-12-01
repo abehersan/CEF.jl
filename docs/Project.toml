@@ -1,0 +1,9 @@
+[deps]
+CEF = "a0ebe571-4eea-4bd0-90ac-e9ca257b9c48"
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+
+[sources]
+CEF = {path = ".."}
+
+[compat]
+Documenter = "1"

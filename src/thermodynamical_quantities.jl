@@ -1,3 +1,10 @@
+"""
+    partition_function(E::Vector{Float64}, T::Real) -> Float64
+
+Canonical partition function ``Z = \\sum_p e^{-E_p/k_B T}`` for energies `E` in
+meV (measured from the ground state) and temperature `T` in K. Returns `1.0`
+for ``T \\to 0``.
+"""
 function partition_function(Ep::Vector{Float64}, T::Real)::Float64
     if isapprox(T,0.0,atol=PREC)
         return 1.0
@@ -11,6 +18,12 @@ function partition_function(Ep::Vector{Float64}, T::Real)::Float64
 end
 
 
+"""
+    population_factor(E::Vector{Float64}, T::Real) -> Vector{Float64}
+
+Boltzmann occupation ``n_p = e^{-E_p/k_B T}/Z`` of each level (meV, K). At
+``T \\to 0`` only the first level (assumed to be the ground state) is occupied.
+"""
 function population_factor(Ep::Vector{Float64}, T::Real)::Vector{Float64}
     np = similar(Ep)
     if isapprox(T,0.0,atol=PREC)
@@ -27,6 +40,14 @@ function population_factor(Ep::Vector{Float64}, T::Real)::Vector{Float64}
 end
 
 
+"""
+    thermal_average(; Ep, Vp, op, T, mode=real) -> Float64
+
+Thermal expectation value ``\\langle A \\rangle_T = \\sum_p n_p \\langle p|A|p\\rangle``
+of the operator `op`, given eigenvalues `Ep` (meV) and eigenvectors `Vp`
+(as columns) of the Hamiltonian at temperature `T` (K). `mode` (`real`, `imag`,
+`abs`, …) is applied to the complex result.
+"""
 function thermal_average(; Ep::Vector{Float64}, Vp::Matrix{ComplexF64}, op::Matrix{ComplexF64}, T::Real, mode::Function=real)::Float64
     tav::ComplexF64 = 0.0
     np = population_factor(Ep, T)

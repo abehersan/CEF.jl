@@ -34,6 +34,13 @@ Z_rot(theta::Real)::Matrix{Float64} = [
                                         0 0 1]
 
 
+"""
+    get_euler_angles(v::Vector{<:Real}) -> (α, β, γ)
+
+ZYZ Euler angles (radians) of a rotation that maps ``\\hat{z}`` onto the
+direction of `v` (``\\gamma = 0``). Returns `(0, 0, 0)` for the zero vector.
+Intended to be used with [`rotate_blm`](@ref) to quantize along `v`.
+"""
 function get_euler_angles(v::Vector{<:Real})::Tuple{Float64, Float64, Float64}
     if isequal(zeros(Real, 3), v)
         return (0.0, 0.0, 0.0)
@@ -46,6 +53,12 @@ function get_euler_angles(v::Vector{<:Real})::Tuple{Float64, Float64, Float64}
 end
 
 
+"""
+    wigner_D(l::Int, α, β, γ) -> Matrix{ComplexF64}
+
+Wigner rotation matrix ``D^{(l)}(\\alpha,\\beta,\\gamma)`` for ZYZ Euler angles
+in radians, rounded to `SDIG` digits.
+"""
 function wigner_D(l::Int, alpha::Real, beta::Real, gamma::Real)::Matrix{ComplexF64}
     mdim = Int(2*l+1)
     ml = -l:1:l
@@ -116,11 +129,33 @@ function Alm_matrix(l::Int)::Matrix{ComplexF64}
 end
 
 
+"""
+    rotate_stevens(l::Int, α, β, γ) -> Matrix{ComplexF64}
+
+``(2l+1)\\times(2l+1)`` matrix that transforms the rank-``l`` Stevens
+parameters ``(B_l^{-l},\\dots,B_l^{l})`` under the rotation ``(\\alpha,\\beta,\\gamma)``.
+"""
 function rotate_stevens(l::Int, alpha::Real, beta::Real, gamma::Real)::Matrix{ComplexF64}
     return transpose(inv(Alm_matrix(l))) * wigner_D(l, alpha, beta, gamma)' * transpose(Alm_matrix(l))
 end
 
 
+"""
+    rotate_blm(cefparams::DataFrame, α, β, γ) -> DataFrame
+
+Rotate a set of Stevens parameters by the ZYZ Euler angles
+``(\\alpha, \\beta, \\gamma)`` in radians. Returns a new `DataFrame` with columns
+`B`, `l`, `m` containing all ``2l+1`` components for every rank ``l`` present in
+the input. The energy spectrum of the rotated Hamiltonian equals that of the
+original one.
+
+# Examples
+```julia
+blm  = blm_dframe(Dict("B20" => 0.5, "B40" => 1e-3, "B43" => 0.02))
+α, β, γ = get_euler_angles([1.0, 1.0, 1.0])   # quantize along [111]
+blm111 = rotate_blm(blm, α, β, γ)
+```
+"""
 function rotate_blm(cefparams::DataFrame, alpha::Real, beta::Real, gamma::Real)::DataFrame
     cefparams_rotated=DataFrame(B=Float64[],l=Int[],m=Int[])
     ls=sort(collect(Set(cefparams[:,:l])))

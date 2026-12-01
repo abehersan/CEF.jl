@@ -1,3 +1,13 @@
+"""
+    CEF
+
+Crystal-electric-field (CEF) calculations for rare-earth ions in paramagnetic
+materials: Stevens-operator Hamiltonians, point-charge models, thermodynamics
+(heat capacity, entropy, magnetization, susceptibility) and magnetic neutron
+scattering cross sections.
+
+Energies are in meV, temperatures in K, fields in Tesla and lengths in Å.
+"""
 module CEF
 
 using DataFrames
@@ -86,6 +96,5 @@ export get_euler_angles
 export rotate_blm
 
 include("./cef_rpa.jl")
-export calc_chi0
 
 end

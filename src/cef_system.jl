@@ -1,3 +1,13 @@
+"""
+    print_cef_diagonalization(ion::mag_ion, cefparams::DataFrame; B=[0,0,0], method=:O)
+    print_cef_diagonalization(pcm::local_env; B=[0,0,0], method=:O)
+
+Diagonalize the crystal-field (+ Zeeman) Hamiltonian and print the energy levels
+relative to the ground state, in meV and K.
+
+See [`cef_hamiltonian`](@ref) for the meaning of `B` and `method`. The
+`local_env` method (re)computes the point-charge parameters first.
+"""
 function print_cef_diagonalization(ion::mag_ion, cefparams::DataFrame; B::Vector{<:Real}=zeros(Float64, 3), method::Symbol=:O)::Nothing
     cef_matrix = cef_hamiltonian(ion,cefparams;B=B,method=method)
     @assert ishermitian(cef_matrix)
@@ -25,6 +35,44 @@ function print_cef_diagonalization(lfield::local_env; B::Vector{<:Real}=zeros(Fl
 end
 
 
+"""
+    cef_hamiltonian(ion::mag_ion, cefparams::DataFrame; B=[0,0,0], method=:O) -> Hermitian
+    cef_hamiltonian(ion::mag_ion, D::Real, E::Real; B=[0,0,0]) -> Hermitian
+
+Build the single-ion Hamiltonian matrix (meV) in the ``|J, m_J\\rangle`` basis,
+```math
+\\mathcal{H} = \\sum_{lm} B_l^m\\,O_l^m(\\mathbf{J})
+              \\;-\\; g_J \\mu_B\\, \\mathbf{B}\\cdot\\mathbf{J}.
+```
+
+# Arguments
+- `cefparams`: `DataFrame` with columns `B` (meV), `l`, `m`, e.g. from
+  [`blm_dframe`](@ref) or [`calc_cefparams!`](@ref).
+- `D`, `E`: alternatively, axial and rhombic zero-field-splitting parameters,
+  ``\\mathcal{H} = D J_z^2 + E (J_+^2 + J_-^2)/2``.
+- `B`: external magnetic field ``[B_x, B_y, B_z]`` in Tesla.
+- `method`: operator convention, `:O` for the Stevens operators
+  ([`stevens_O`](@ref)) or `:EO` for the extended Stevens operators of Ryabov
+  ([`stevens_EO`](@ref)).
+
+# Examples
+```jldoctest
+julia> yb = single_ion("Yb3+");
+
+julia> H = cef_hamiltonian(yb, blm_dframe(Dict("B20" => 0.5)));
+
+julia> round.(eigvals(H) .- minimum(eigvals(H)), digits=4)
+8-element Vector{Float64}:
+  0.0
+  0.0
+  3.0
+  3.0
+  9.0
+  9.0
+ 18.0
+ 18.0
+```
+"""
 function cef_hamiltonian(ion::mag_ion, cefparams::DataFrame; B::Vector{<:Real}=zeros(Float64, 3), method::Symbol=:O)::HERMITIANC64
     if iszero(B)
         return H_cef(ion, cefparams, method)
@@ -47,6 +95,11 @@ function cef_hamiltonian(ion::mag_ion, D::Real, E::Real; B::Vector{<:Real}=zeros
 end
 
 
+"""
+    H_zeeman(ion::mag_ion, B::Vector) -> Hermitian
+
+Zeeman Hamiltonian ``-g_J\\mu_B\\,\\mathbf{B}\\cdot\\mathbf{J}`` (meV) for a field `B` in Tesla.
+"""
 function H_zeeman(ion::mag_ion, extfield::Vector{<:Real})::HERMITIANC64
     Bx, By, Bz = extfield
     gjBxJx = (ion.gj*Bx)*ion.Jx
@@ -57,6 +110,12 @@ function H_zeeman(ion::mag_ion, extfield::Vector{<:Real})::HERMITIANC64
 end
 
 
+"""
+    H_cef(ion::mag_ion, cefparams::DataFrame, method::Symbol) -> Hermitian
+
+Crystal-field Hamiltonian ``\\sum_{lm} B_l^m O_l^m`` (meV) using the operator
+convention selected by `method` (`:O` or `:EO`).
+"""
 function H_cef(ion::mag_ion, cefparams::DataFrame, method::Symbol)::HERMITIANC64
     m_dim = Int(2*ion.J+1)
     cef_matrix = zeros(ComplexF64, (m_dim, m_dim))
@@ -74,6 +133,16 @@ function H_cef(ion::mag_ion, cefparams::DataFrame, method::Symbol)::HERMITIANC64
 end
 
 
+"""
+    stevens_O(ion::mag_ion, l::Int, m::Int) -> Hermitian
+
+Stevens operator ``O_l^m`` for the ``J``-multiplet of `ion`, from the explicit
+polynomial expressions in ``J_z, J_\\pm`` (as tabulated e.g. in the McPhase
+manual), for ``1 \\le l \\le 6`` and ``|m| \\le l``. Negative ``m`` gives the
+sine-type operators.
+
+See also [`stevens_EO`](@ref), which constructs the same operators recursively.
+"""
 function stevens_O(ion::mag_ion, l::Int, m::Int)::HERMITIANC64
     J=ion.J
     m_dim = Int(2*J+1)
@@ -243,6 +312,12 @@ function stevens_O(ion::mag_ion, l::Int, m::Int)::HERMITIANC64
 end
 
 
+"""
+    ryabov_clm(l::Int, m::Int) -> Float64
+
+Normalization constant ``c_{lm}`` of the extended Stevens operators
+(Ryabov 1999, Eq. 22, with ``N_{lm} = 1``), valid for ``l \\le 12``.
+"""
 function ryabov_clm(l::Int, m::Int)::Float64
     lmax = 13
     if l > lmax
@@ -284,6 +359,14 @@ function ryabov_clm(l::Int, m::Int)::Float64
 end
 
 
+"""
+    stevens_EO(ion::mag_ion, l::Int, m::Int) -> Hermitian
+
+Extended Stevens operator ``O_l^m`` for the ``J``-multiplet of `ion`, built
+recursively from ``J_+^l`` by repeated commutation with ``J_-``, following
+I. D. Ryabov, J. Magn. Reson. **140**, 141 (1999) and the EasySpin
+implementation (`stev.m`). Works for arbitrary ``l`` (up to 12) and ``|m| \\le l``.
+"""
 function stevens_EO(ion::mag_ion, l::Int, m::Int)::HERMITIANC64
     T = ion.Jp^l # T^l_l
     for _ in l-1:-1:abs(m) # Eqn (1 and 2) of Ryabov (1999), see Stoll EasySpin

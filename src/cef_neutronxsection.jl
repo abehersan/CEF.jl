@@ -1,18 +1,49 @@
+"""
+    TAS_resfunc(E, Epeak, width=E -> 0.2/(2√(2 ln 2))) -> Float64
+
+Default instrumental resolution: a unit-area Gaussian centred at `Epeak` with
+standard deviation `width(E)` (default: constant 0.2 meV FWHM).
+"""
 function TAS_resfunc(E::Float64, Epeak::Float64, width::Function=x->0.2/(2*sqrt(2*log(2))))::Float64
     return gauss(x=E, mu=Epeak, A=1.0, sigma=width(E))
 end
 
 
+"""
+    gauss(; x, A, mu, sigma) -> Float64
+
+Normalized Gaussian with integrated area `A`, centre `mu` and standard
+deviation `sigma`.
+"""
 function gauss(; x::Real, A::Real, mu::Real, sigma::Real)::Float64
     return (A/(sqrt(2pi)*sigma))*exp(-(x-mu)^2/(2*sigma^2))
 end
 
 
+"""
+    lorentz(; x, A, mu, gamma) -> Float64
+
+Normalized Lorentzian with integrated area `A`, centre `mu` and half width at
+half maximum `gamma`.
+"""
 function lorentz(; x::Real, A::Real, mu::Real, gamma::Real)::Float64
     return (A/pi)*(gamma/((x-mu)^2+gamma^2))
 end
 
 
+"""
+    dipolar_formfactor(ion::mag_ion, Q::Real) -> Float64
+    dipolar_formfactor(ff_coeff_j0, ff_coeff_j2, gj::Real, Q::Real) -> Float64
+
+Magnetic form factor in the dipole approximation,
+```math
+F(Q) = \\langle j_0(s)\\rangle + \\frac{2-g_J}{g_J}\\langle j_2(s)\\rangle,
+\\qquad s = \\frac{Q}{4\\pi},
+```
+for momentum transfer `Q` in Å⁻¹, with
+``\\langle j_0\\rangle = A e^{-a s^2} + B e^{-b s^2} + C e^{-c s^2} + D`` and
+``\\langle j_2\\rangle = s^2(A e^{-a s^2} + B e^{-b s^2} + C e^{-c s^2} + D)``.
+"""
 function dipolar_formfactor(ff_coeff_j0,ff_coeff_j2,gj::Real,Q::Real)::Float64
     A_j0, a_j0, B_j0, b_j0, C_j0, c_j0, D_j0 = ff_coeff_j0
     A_j2, a_j2, B_j2, b_j2, C_j2, c_j2, D_j2 = ff_coeff_j2
@@ -28,6 +59,12 @@ function dipolar_formfactor(ion::mag_ion, Q::Real)::Float64
 end
 
 
+"""
+    calc_polmatrix(Q::Vector{Float64}) -> Matrix{Float64}
+
+Polarization factor ``\\delta_{\\alpha\\beta} - \\hat{Q}_\\alpha\\hat{Q}_\\beta`` of
+magnetic neutron scattering for a Cartesian scattering vector `Q`.
+"""
 function calc_polmatrix(Qcart::Vector{Float64})::Matrix{Float64}
     polmat=zeros(Float64,(3,3))
     Qhat=Qcart/sqrt(dot(Qcart,Qcart))
@@ -142,6 +179,13 @@ function simulate_Escan(NXS::Vector{VEC{2}}, Es::AbstractVector, R::Function=TAS
 end
 
 
+"""
+    cef_polarizedxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart, T=1.0, B=[0,0,0], resfunc=TAS_resfunc, method=:EO)
+
+Like [`cef_neutronxsection_crystal!`](@ref) but keeps the nine Cartesian
+components ``\\alpha\\beta`` of the cross section separately, in columns
+`Ixx_CALC`, `Ixy_CALC`, …, `Izz_CALC`.
+"""
 function cef_polarizedxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart::Vector{<:Real}, T::Real=1.0, B::Vector{<:Real}=[0.0,0.0,0.0], resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
     E, V = eigen(cef_hamiltonian(ion,cefparams,B=B,method=method))
     E .-= minimum(E)
@@ -192,6 +236,27 @@ function cef_polarizedxsection_crystal!(pcm::local_env, dfcalc::DataFrame; Qcart
 end
 
 
+"""
+    cef_neutronxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart, T=1.0, B=[0,0,0], resfunc=TAS_resfunc, method=:EO)
+    cef_neutronxsection_crystal!(pcm::local_env, dfcalc::DataFrame; kwargs...)
+
+Unpolarized magnetic neutron cross section of crystal-field transitions for a
+single crystal, evaluated on the energy-transfer grid in column `dfcalc.EN`
+(meV) and written to a new column `I_CALC` (barn sr⁻¹ meV⁻¹ per ion):
+```math
+\\frac{d^2\\sigma}{d\\Omega\\,dE} \\propto \\big(g_J F(Q)\\big)^2
+\\sum_{\\alpha\\beta}(\\delta_{\\alpha\\beta}-\\hat Q_\\alpha \\hat Q_\\beta)
+\\sum_{pp'} n_p\\,\\langle p|J_\\alpha|p'\\rangle\\langle p'|J_\\beta|p\\rangle\\,
+R(E, E_{p'}-E_p).
+```
+
+# Keywords
+- `Qcart`: scattering vector in Cartesian coordinates (Å⁻¹), e.g. from [`calc_Qcart`](@ref).
+- `T`: temperature (K).
+- `B`: external field (Tesla).
+- `resfunc`: resolution function `(E, Epeak) -> weight`, see [`CEF.TAS_resfunc`](@ref).
+- `method`: Stevens-operator convention, see [`cef_hamiltonian`](@ref).
+"""
 function cef_neutronxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Qcart::Vector{<:Real}, T::Real=1.0, B::Vector{<:Real}=[0.0,0.0,0.0], resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
     E, V = eigen(cef_hamiltonian(ion,cefparams,B=B,method=method))
     E .-= minimum(E)
@@ -212,6 +277,23 @@ function cef_neutronxsection_crystal!(pcm::local_env, dfcalc::DataFrame; Qcart::
 end
 
 
+"""
+    cef_neutronxsection_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Q, T=1.0, resfunc=TAS_resfunc, method=:EO)
+    cef_neutronxsection_powder!(pcm::local_env, dfcalc::DataFrame; kwargs...)
+
+Powder-averaged unpolarized magnetic neutron cross section at momentum transfer
+`Q` (Å⁻¹), in zero field. The orientational average replaces the polarization
+factor by ``\\tfrac{2}{3}\\delta_{\\alpha\\beta}``. The energy-transfer grid is
+read from `dfcalc.EN` (meV) and the result written to a new column `I_CALC`.
+
+# Examples
+```julia
+yb  = single_ion("Yb3+")
+blm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5, "B60" => 6.412e-7, "B66" => -8.324e-6))
+df  = DataFrame(EN = range(-12, 12, 300))
+cef_neutronxsection_powder!(yb, blm, df; Q = 2.55, T = 10.0)
+```
+"""
 function cef_neutronxsection_powder!(ion::mag_ion, cefparams::DataFrame, dfcalc::DataFrame; Q::Real, T::Real=1.0, resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
     E, V = eigen(cef_hamiltonian(ion,cefparams;method=method))
     E .-= minimum(E)
@@ -232,6 +314,14 @@ function cef_neutronxsection_powder!(pcm::local_env, dfcalc::DataFrame; Q::Real,
 end
 
 
+"""
+    calc_Qcart(Qrlu::Vector, pcm::local_env) -> Vector{Float64}
+    calc_Qcart(Qrlu::Vector, lparams::Vector) -> Vector{Float64}
+
+Convert a scattering vector from reciprocal-lattice units ``(h, k, l)`` to
+Cartesian coordinates (Å⁻¹), ``\\mathbf{Q} = h\\mathbf{a}^* + k\\mathbf{b}^* + l\\mathbf{c}^*``,
+using the lattice of `pcm` or the lattice parameters `[a, b, c, α, β, γ]`.
+"""
 function calc_Qcart(Qrlu::Vector{<:Real},pcm::local_env)::Vector{Float64}
     as=pcm.rlattvecs[:,1]
     bs=pcm.rlattvecs[:,2]

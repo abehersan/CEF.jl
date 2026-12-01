@@ -1,3 +1,11 @@
+"""
+    calc_chi0tensor(spinops, esample, E, V; T=2.0, maxt=-1, epsilon=0.001) -> Vector{Matrix{ComplexF64}}
+
+Single-ion dynamical susceptibility tensor ``\\chi^0_{\\alpha\\beta}(\\omega)``
+(3×3) for each energy transfer in `esample` (meV), from eigenvalues `E` and
+eigenvectors `V`; `spinops = [Jx, Jy, Jz]`. `maxt > 0` truncates to the lowest
+`maxt` levels and `epsilon` (meV) is the broadening ``i0^+``.
+"""
 function calc_chi0tensor(spinops,esample,E,V;T=2.0,maxt=-1,epsilon=0.001)
     np=population_factor(E,T)
     if maxt > 0
@@ -39,6 +47,12 @@ function calc_chi0tensor(spinops,esample,E,V;T=2.0,maxt=-1,epsilon=0.001)
 end
 
 
+"""
+    calc_rpapeaks(jq, chi0s) -> Vector{Matrix{Float64}}
+
+Imaginary part of the RPA susceptibility,
+``\\operatorname{Im}\\,[(1 - J(\\mathbf{q})\\chi^0)^{-1}\\chi^0]``, for each tensor in `chi0s`.
+"""
 function calc_rpapeaks(jq,chi0s)
     rpas=Matrix{Float64}[]
     @views @inbounds for i in eachindex(chi0s)
@@ -48,6 +62,13 @@ function calc_rpapeaks(jq,chi0s)
 end
 
 
+"""
+    rpa_unpolarized_neutronxsection(esample, rpas; T=2.0, ion, polmat, qcart) -> Vector{Float64}
+
+Unpolarized neutron cross section from RPA susceptibilities (see
+[`CEF.calc_rpapeaks`](@ref)) including the detailed-balance factor, form factor
+and polarization factor `polmat`.
+"""
 function rpa_unpolarized_neutronxsection(esample,rpas;T=2.0,ion,polmat,qcart)
     @assert length(esample)==length(rpas)
     IQE=zeros(length(esample))

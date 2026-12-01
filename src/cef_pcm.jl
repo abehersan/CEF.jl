@@ -1,3 +1,25 @@
+"""
+    local_env
+
+Point-charge model (PCM) of the local environment of a magnetic ion. Create it
+with [`make_pcm`](@ref) and compute crystal-field parameters with
+[`calc_cefparams!`](@ref).
+
+Every high-level routine that accepts `(ion, cefparams, ...)` also accepts a
+`local_env` in their place; the parameters are then computed on demand.
+
+# Fields
+- `ion::mag_ion`: the central magnetic ion (placed at the origin).
+- `lparams::SVector{6}`: lattice parameters ``[a, b, c, \\alpha, \\beta, \\gamma]`` (Å, degrees).
+- `dlattvecs::MMatrix{3,3}`: direct lattice vectors ``\\mathbf{a}, \\mathbf{b}, \\mathbf{c}`` as columns (Å).
+- `rlattvecs::MMatrix{3,3}`: reciprocal lattice vectors ``\\mathbf{a}^*, \\mathbf{b}^*, \\mathbf{c}^*`` as columns (Å⁻¹, including ``2\\pi``).
+- `Vd::Real`, `Vr::Real`: direct and reciprocal unit-cell volumes.
+- `cartesian_pointcs::Vector{SVector{4}}`: point charges as ``(x, y, z, Z)`` (Å, units of ``|e|``).
+- `spherical_pointcs::Vector{SVector{4}}`: point charges as ``(r, \\theta, \\phi, Z)``
+  (Å, radians, units of ``|e|``), whichever input convention was used.
+- `cefparams::DataFrame`: Stevens parameters with columns `B`, `l`, `m`
+  (empty until [`calc_cefparams!`](@ref) is called).
+"""
 Base.@kwdef mutable struct local_env
     ion::mag_ion
     lparams::VEC{6}
@@ -41,6 +63,33 @@ function Base.show(io::IO, ::MIME"text/plain", pcenv::local_env)
 end
 
 
+"""
+    make_pcm(ion::mag_ion, lparams, pointcharges; coords=:cartesian) -> local_env
+
+Build a point-charge model around `ion`, which sits at the origin.
+
+# Arguments
+- `lparams`: lattice parameters `[a, b, c, α, β, γ]` in Å and degrees.
+- `pointcharges`: iterable of 4-vectors `[p1, p2, p3, Z]` where `Z` is the charge
+  in units of ``|e|`` (ligand anions are typically negative).
+- `coords`:
+  - `:cartesian` — `(p1, p2, p3)` are *fractional* coordinates relative to the
+    lattice vectors; they are converted to Cartesian Å with [`lattice_vectors`](@ref).
+  - `:spherical` — `(p1, p2, p3) = (r, θ, ϕ)` with `r` in Å and angles in degrees.
+
+The returned `local_env` has an empty `cefparams` table; call
+[`calc_cefparams!`](@ref) to fill it.
+
+# Examples
+```julia
+yb  = single_ion("Yb3+")
+pcs = [[0, 0,  0.5, -2.0],
+       [0, 0, -0.5, -2.0]]          # two O²⁻ along c
+pcm = make_pcm(yb, [4.0, 4.0, 4.0, 90, 90, 90], pcs)
+calc_cefparams!(pcm)
+pcm.cefparams
+```
+"""
 function make_pcm(ion,lparams,pointcharges;coords::Symbol=:cartesian)::local_env
     dlattvecs,rlattvecs=lattice_vectors(lparams...)
     cartesian_pointcs=VEC{4}[]
@@ -54,13 +103,13 @@ function make_pcm(ion,lparams,pointcharges;coords::Symbol=:cartesian)::local_env
         end
     elseif isequal(coords,:spherical)
         for pc in pointcharges
-            pcsphe=pc[1:3]
-            pccart=to_cartesian(pcsphe)
+            r,th,ph=pc[1:3]                  # input angles in degrees
+            pccart=to_cartesian(pc[1:3])
             push!(cartesian_pointcs,VEC{4}(pccart...,pc[end]))
-            push!(spherical_pointcs,VEC{4}(pcsphe...,pc[end]))
+            push!(spherical_pointcs,VEC{4}(r,deg2rad(th),deg2rad(ph),pc[end]))  # stored in radians
         end
     else
-        @error "Coordinates $units not understood. Use one of either :spherical or :cartesian"
+        throw(ArgumentError("Coordinates $coords not understood. Use one of either :spherical or :cartesian"))
     end
     lenv=local_env(
         ion=ion,
@@ -77,6 +126,26 @@ function make_pcm(ion,lparams,pointcharges;coords::Symbol=:cartesian)::local_env
 end
 
 
+"""
+    lattice_vectors(a, b, c, α, β, γ) -> (dlattvecs, rlattvecs)
+
+Direct and reciprocal lattice vectors from lattice parameters (Å, degrees).
+
+The convention places ``\\mathbf{a} \\parallel \\hat{x}`` and ``\\mathbf{b}`` in the
+``xy``-plane. Vectors are returned as the *columns* of two `3×3` matrices; the
+reciprocal vectors satisfy ``\\mathbf{a}_i \\cdot \\mathbf{a}^*_j = 2\\pi\\delta_{ij}``.
+
+# Examples
+```jldoctest
+julia> d, r = lattice_vectors(2.0, 2.0, 2.0, 90, 90, 90);
+
+julia> d[:, 1] ≈ [2, 0, 0]
+true
+
+julia> d' * r ≈ 2π * I
+true
+```
+"""
 function lattice_vectors(a,b,c,alpha,beta,gamma)
     @assert all(0 < x < 180 for x in (alpha, beta, gamma))
     sgamma=sind(gamma)
@@ -101,6 +170,11 @@ function lattice_vectors(a,b,c,alpha,beta,gamma)
 end
 
 
+"""
+    to_spherical(v) -> SVector{3}
+
+Convert Cartesian `(x, y, z)` to spherical `(r, θ, ϕ)`, angles in radians.
+"""
 function to_spherical(cartvec)::VEC3
     x,y,z=cartvec
     r=sqrt(x^2+y^2+z^2)
@@ -114,6 +188,11 @@ function to_spherical(cartvec)::VEC3
 end
 
 
+"""
+    to_cartesian(v) -> SVector{3}
+
+Convert spherical `(r, θ, ϕ)` with angles in **degrees** to Cartesian `(x, y, z)`.
+"""
 function to_cartesian(sphvec)::VEC3
     r,th,ph=sphvec
     x=r*sind(th)*cosd(ph)
@@ -123,6 +202,12 @@ function to_cartesian(sphvec)::VEC3
 end
 
 
+"""
+    plot_pcm(pcm::local_env; path="./pcm.gp")
+
+Write a gnuplot script that draws the central ion, the point charges and the
+direct lattice vectors in 3D. Render it with `gnuplot path`.
+"""
 function plot_pcm(pcm::local_env; path="./pcm.gp")
     open(path, "w") do io
         println(io, "set terminal wxt size 720,720 enhanced title 'CEF.jl point charges'")
@@ -162,6 +247,18 @@ function plot_pcm(pcm::local_env; path="./pcm.gp")
 end
 
 
+"""
+    tesseral_harmonics(l::Int, m::Int, x, y, z, r) -> Real
+
+Normalized real (tesseral) spherical harmonic ``Z_{lm}`` evaluated at the point
+``(x, y, z)`` with ``r = \\sqrt{x^2+y^2+z^2}``, for ``0 \\le l \\le 6`` and
+``-l \\le m \\le l``. Negative ``m`` gives the sine-type (``\\sin m\\phi``) harmonic,
+positive ``m`` the cosine-type one. No Condon–Shortley phase is included: every
+``Z_{lm}`` is a positive prefactor times the Cartesian polynomial associated
+with the Stevens operator ``O_l^m`` (see [`CEF.tesseral_prefactor`](@ref)).
+
+Used by [`calc_cefparams!`](@ref) to evaluate the crystal-field lattice sums.
+"""
 function tesseral_harmonics(l::Int64,m::Int64,x::Real,y::Real,z::Real,r::Real)::Real
     if isequal(l,0)
         T00=+sqrt(1/(4*pi))
@@ -175,7 +272,7 @@ function tesseral_harmonics(l::Int64,m::Int64,x::Real,y::Real,z::Real,r::Real)::
             T10=+sqrt(3/(4*pi))*(z/r)
             return T10
         elseif isequal(m,+1)
-            T11=-sqrt(3/(4*pi))*(x/r)
+            T11=+sqrt(3/(4*pi))*(x/r)
             return T11
         end
     end
@@ -190,7 +287,7 @@ function tesseral_harmonics(l::Int64,m::Int64,x::Real,y::Real,z::Real,r::Real)::
             T20=+sqrt(5/pi)*(1/4)*((3*z^2-r^2)/r^2)
             return T20
         elseif isequal(m,+1)
-            T21=-sqrt(15/pi)*(1/2)*((x*z)/r^2)
+            T21=+sqrt(15/pi)*(1/2)*((x*z)/r^2)
             return T21
         elseif isequal(m,+2)
             T22=+sqrt(15/pi)*(1/4)*((x^2-y^2)/r^2)
@@ -211,13 +308,13 @@ function tesseral_harmonics(l::Int64,m::Int64,x::Real,y::Real,z::Real,r::Real)::
             T30=+sqrt(7/(16*pi))*(z*(5*z^2-3*r^2)/r^3)
             return T30
         elseif isequal(m,+1)
-            T31=-sqrt(21/(32*pi))*(x*(5*z^2-r^2)/r^3)
+            T31=+sqrt(21/(32*pi))*(x*(5*z^2-r^2)/r^3)
             return T31
         elseif isequal(m,+2)
             T32=+sqrt(105/(16*pi))*(z*(x^2-y^2)/r^3)
             return T32
         elseif isequal(m,+3)
-            T33=-sqrt(35/(32*pi))*((x^3-3*x*y^2)/r^3)
+            T33=+sqrt(35/(32*pi))*((x^3-3*x*y^2)/r^3)
             return T33
         end
     end
@@ -271,19 +368,19 @@ function tesseral_harmonics(l::Int64,m::Int64,x::Real,y::Real,z::Real,r::Real)::
             T50=sqrt(11/(256*pi))*((63*z^5-70*z^3*r^2+15*z*r^4)/r^5)
             return T50
         elseif isequal(m,+1)
-            T51=-sqrt(165/(256*pi))*(x*(21*z^4-14*z^2*r^2+r^4)/r^5)
+            T51=+sqrt(165/(256*pi))*(x*(21*z^4-14*z^2*r^2+r^4)/r^5)
             return T51
         elseif isequal(m,+2)
             T52=sqrt(1155/(64*pi))*((x^2-y^2)*(3*z^3-z*r^2)/r^5)
             return T52
         elseif isequal(m,+3)
-            T53=-sqrt(385/(512*pi))*((x^3-3*x*y^2)*(9*z^2-r^2)/r^5)
+            T53=+sqrt(385/(512*pi))*((x^3-3*x*y^2)*(9*z^2-r^2)/r^5)
             return T53
         elseif isequal(m,+4)
-            T54=sqrt(3465/(256*pi))*((x^4-6*x^2*y^2+y^4)/r^5)
+            T54=sqrt(3465/(256*pi))*(z*(x^4-6*x^2*y^2+y^4)/r^5)
             return T54
         elseif isequal(m,+5)
-            T55=-sqrt(693/(512*pi))*((x^5-10*x^3*y^2+5*x*y^4)/r^5)
+            T55=+sqrt(693/(512*pi))*((x^5-10*x^3*y^2+5*x*y^4)/r^5)
             return T55
         end
     end
@@ -301,31 +398,31 @@ function tesseral_harmonics(l::Int64,m::Int64,x::Real,y::Real,z::Real,r::Real)::
             T6m3=sqrt(2730/pi)*(1/32)*((3*x^2*y-y^3)*(11*z^3-3*z*r^2)/r^6)
             return T6m3
         elseif isequal(m,-2)
-            T6m2=sqrt(2730/pi)*(1/64)*(2*x*y*(33*z^4-13*z^2*r^2+5*r^4)/r^6)
+            T6m2=sqrt(2730/pi)*(1/64)*(2*x*y*(33*z^4-18*z^2*r^2+r^4)/r^6)
             return T6m2
         elseif isequal(m,-1)
-            T6m1=sqrt(273/(4*pi))*(1/8)*(x*z*(33*z^4-30*z^2*r^2+5*r^4)/r^6)
+            T6m1=sqrt(273/(4*pi))*(1/8)*(y*z*(33*z^4-30*z^2*r^2+5*r^4)/r^6)
             return T6m1
         elseif isequal(m,0)
             T60=sqrt(13/pi)*(1/32)*((231*z^6-315*z^4*r^2+105*z^2*r^4-5*r^6)/r^6)
             return T60
         elseif isequal(m,1)
-            T61=-sqrt(273/(4*pi))*(1/8)*(x*z*(33*z^4-30*z^2*r^2+5*r^4)/r^6)
+            T61=+sqrt(273/(4*pi))*(1/8)*(x*z*(33*z^4-30*z^2*r^2+5*r^4)/r^6)
             return T61
         elseif isequal(m,2)
             T62=sqrt(2730/pi)*(1/64)*((x^2-y^2)*(33*z^4-18*z^2*r^2+r^4)/r^6)
             return T62
         elseif isequal(m,3)
-            T63=-sqrt(2730/pi)*(1/32)*((x^3-3*x*y^2)*(11*z^3-3*z*r^2)/r^6)
+            T63=+sqrt(2730/pi)*(1/32)*((x^3-3*x*y^2)*(11*z^3-3*z*r^2)/r^6)
             return T63
         elseif isequal(m,4)
             T64=sqrt(13/(7*pi))*(21/32)*((x^4-6*x^2*y^2+y^4)*(11*z^2-r^2)/r^6)
             return T64
         elseif isequal(m,5)
-            T65=-sqrt(9009/(512*pi))*(z*(x^5-10*x^3*y^2+5*x*y^4)/r^6)
+            T65=+sqrt(9009/(512*pi))*(z*(x^5-10*x^3*y^2+5*x*y^4)/r^6)
             return T65
         elseif isequal(m,6)
-            T66=sqrt(26/(231*pi))*(231/4)*((x^6-15*x^4*y^2+15*x^2*y^4-y^6)/r^6)
+            T66=sqrt(26/(231*pi))*(231/64)*((x^6-15*x^4*y^2+15*x^2*y^4-y^6)/r^6)
             return T66
         end
     end
@@ -333,36 +430,79 @@ function tesseral_harmonics(l::Int64,m::Int64,x::Real,y::Real,z::Real,r::Real)::
 end
 
 
+@doc raw"""
+    tesseral_prefactor(l::Int, m::Int) -> Float64
+
+Normalization prefactor ``p_{lm}`` of the tesseral harmonic, defined by
+``r^l Z_{lm}(\hat{\mathbf{r}}) = p_{lm}\, f_{lm}(x, y, z)``, where ``f_{lm}`` is the
+Cartesian polynomial whose operator equivalent is the Stevens operator
+``O_l^m`` (e.g. ``f_{20} = 3z^2 - r^2``, ``f_{22} = x^2 - y^2``,
+``f_{2,-2} = 2xy``). Defined for ``1 \le l \le 6``; ``p_{l,-m} = p_{lm}``.
+"""
+function tesseral_prefactor(l::Int, m::Int)::Float64
+    am = abs(m)
+    @assert 1 <= l <= 6 && am <= l "tesseral_prefactor: invalid l=$l, m=$m"
+    p = if l == 1
+        sqrt(3/(4pi))
+    elseif l == 2
+        (sqrt(15/pi)/4, sqrt(15/pi)/2, sqrt(5/pi)/4)[3-am]
+    elseif l == 3
+        (sqrt(35/(32pi)), sqrt(105/(16pi)), sqrt(21/(32pi)), sqrt(7/(16pi)))[4-am]
+    elseif l == 4
+        (sqrt(35/pi)*3/16, sqrt(70/pi)*3/8, sqrt(5/pi)*3/8, sqrt(5/(2pi))*3/4, sqrt(1/pi)*3/16)[5-am]
+    elseif l == 5
+        (sqrt(693/(512pi)), sqrt(3465/(256pi)), sqrt(385/(512pi)), sqrt(1155/(64pi)),
+         sqrt(165/(256pi)), sqrt(11/(256pi)))[6-am]
+    else # l == 6
+        (sqrt(26/(231pi))*231/64, sqrt(9009/(512pi)), sqrt(13/(7pi))*21/32, sqrt(2730/pi)/32,
+         sqrt(2730/pi)/64, sqrt(273/(4pi))/8, sqrt(13/pi)/32)[7-am]
+    end
+    return p
+end
+
+
+@doc raw"""
+    calc_cefparams!(pcm::local_env) -> nothing
+
+Compute the Stevens crystal-field parameters ``B_l^m`` (meV) of the point-charge
+model and store them in `pcm.cefparams` (columns `B`, `l`, `m`; only non-zero
+parameters with ``l \in \{2,4,6\}`` are kept).
+
+The electrostatic potential energy of a 4f electron in the field of point
+charges ``q_i|e|`` at positions ``\mathbf{R}_i`` is expanded in tesseral harmonics
+(Hutchings, Solid State Phys. **16**, 227 (1964)):
+```math
+B_l^m = -\frac{e^2}{4\pi\varepsilon_0}\,\theta_l\,(1-\sigma_l)\,\langle r^l\rangle\,
+        \frac{4\pi}{2l+1}\, p_{lm} \sum_i \frac{q_i\, Z_{lm}(\hat{\mathbf{R}}_i)}{R_i^{\,l+1}},
+```
+with ``Z_{lm}`` the [`tesseral_harmonics`](@ref), ``p_{lm}`` their prefactors
+([`CEF.tesseral_prefactor`](@ref)), ``\theta_l`` the Stevens factors
+``(\alpha_J, \beta_J, \gamma_J)``, ``\sigma_l`` the shielding factors and
+``\langle r^l\rangle`` the radial expectation values of the ion (in ``a_0^l``).
+For example, a charge ``q`` on the ``z`` axis at distance ``R`` gives
+``B_2^0 = -\tfrac{e^2}{4\pi\varepsilon_0}\,\alpha_J(1-\sigma_2)\langle r^2\rangle\, q/(2R^3)``.
+"""
 function calc_cefparams!(pcm::local_env)
     cefparams=DataFrame(B=Float64[],l=Int[],m=Int[])
     radwav=pcm.ion.rad_wavefunction
     sfactors=pcm.ion.stevens_factors
-    ahc=1.43996e4
-    a0=0.52917721067
-    for l in [2,4,6]
-        if isequal(l,2)
-            rl=radwav[1]
-            al=sfactors[1]
-            sig=pcm.ion.shielding_factors[1]
-        elseif isequal(l,4)
-            rl=radwav[2]
-            al=sfactors[2]
-            sig=pcm.ion.shielding_factors[2]
-        elseif isequal(l,6)
-            rl=radwav[3]
-            al=sfactors[3]
-            sig=pcm.ion.shielding_factors[3]
-        end
+    shielding=pcm.ion.shielding_factors
+    ahc=1.43996e4           # e^2/(4πϵ0) in meV Å
+    a0=0.52917721067        # Bohr radius in Å
+    for (il, l) in enumerate((2, 4, 6))
+        rl=radwav[il]
+        al=sfactors[il]
+        sig=shielding[il]
         for m in -l:1:l
             Alm=0.0
             for pc in pcm.cartesian_pointcs
                 x,y,z,Z=pc
                 R=sqrt(x^2+y^2+z^2)
                 Tlm=tesseral_harmonics(l,m,x,y,z,R)
-                Alm+=((4pi)/(2*l+1))*(Z*Tlm)/(R^(l+1))
+                Alm+=((4pi)/(2*l+1))*(-Z*Tlm)/(R^(l+1))   # electron charge -|e|
             end
-            Blm=al*(1-sig)*rl*Alm*ahc*a0^l
-            if iszero(Blm)
+            Blm=al*(1-sig)*rl*tesseral_prefactor(l,m)*Alm*ahc*a0^l
+            if abs(Blm) < CUTOFF
                 continue
             end
             append!(cefparams,DataFrame(:B=>Blm,:l=>l,:m=>m))
