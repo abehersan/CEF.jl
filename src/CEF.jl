@@ -13,7 +13,6 @@ module CEF
 using DataFrames
 using DataFramesMeta
 using LinearAlgebra
-using OffsetArrays
 using StaticArrays
 using Statistics
 using Printf
