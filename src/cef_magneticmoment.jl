@@ -92,17 +92,25 @@ end
 # magnitude B from the table if available, else the field direction; zero at zero field.
 function field_direction(Bvec::AbstractVector{<:Real}, B, fname::AbstractString)
     nB = norm(Bvec)
-    iszero(nB) && return zeros(3)
-    isnothing(B) && return Bvec ./ nB
-    isapprox(abs(B), nB; rtol=1e-6, atol=1e-12) || throw(ArgumentError(
-        "$fname: column `B` ($B) is not the magnitude of the field (Bx, By, Bz) = $(Tuple(Bvec)) " *
-        "(norm $nB). Build the table with `cef_table(B=…, direction=…)`, or drop the `B` column."))
+    if nB < CUTOFF
+        return zeros(3)
+    end
+    if isnothing(B)
+        return Bvec ./ nB
+    end
+    if !isapprox(abs(B), nB; rtol=PREC, atol=CUTOFF)
+        throw(ArgumentError(
+            "$fname: column `B` ($B) is not the magnitude of the field (Bx, By, Bz) = $(Tuple(Bvec)) " *
+            "(norm $nB). Build the table with `cef_table(B=…, direction=…)`, or drop the `B` column."))
+    end
     return Bvec ./ B
 end
 
 
 function cef_magneticmoment_crystal!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    if isempty(lfield.cefparams)
+        calc_cefparams!(lfield)
+    end
     cef_magneticmoment_crystal!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end
@@ -153,7 +161,9 @@ end
 
 
 function cef_magneticmoment_powder!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    if isempty(lfield.cefparams)
+        calc_cefparams!(lfield)
+    end
     cef_magneticmoment_powder!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end

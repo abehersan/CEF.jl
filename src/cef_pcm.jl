@@ -203,7 +203,7 @@ end
 
 
 # Implemented in ext/CEFMakieExt.jl, loaded together with any Makie backend.
-function _plot_pcm_makie end
+function plot_pcm_makie end
 
 
 """
@@ -241,12 +241,12 @@ function plot_pcm(pcm::local_env; path=nothing, kwargs...)
                      "use `gnuplot_pcm(pcm; path=…)` instead.", :plot_pcm)
         return gnuplot_pcm(pcm; path=path)
     end
-    if isempty(methods(_plot_pcm_makie))
+    if isempty(methods(plot_pcm_makie))
         error("plot_pcm needs a Makie backend. Run `using CairoMakie` (static figures) or " *
               "`using GLMakie` (interactive window) and call plot_pcm again.\n" *
               "Without Makie, write a gnuplot script with `gnuplot_pcm(pcm)`.")
     end
-    return _plot_pcm_makie(pcm; kwargs...)
+    return plot_pcm_makie(pcm; kwargs...)
 end
 
 
@@ -278,8 +278,12 @@ function gnuplot_pcm(pcm::local_env; path::AbstractString="pcm.gp", terminal=not
     open(path, "w") do io
         println(io, "# CEF.jl point-charge model: $(pcm.ion.ion)")
         println(io, "# View with:  gnuplot -persist $(path)   or, inside gnuplot:  load '$(path)'")
-        isnothing(terminal) || println(io, "set terminal $terminal")
-        isnothing(output) || println(io, "set output '$output'")
+        if !isnothing(terminal)
+            println(io, "set terminal $terminal")
+        end
+        if !isnothing(output)
+            println(io, "set output '$output'")
+        end
         println(io, "\$ion << EOD\n0 0 0\nEOD")
         println(io, "\$charges << EOD")
         for pc in pcs
@@ -305,7 +309,9 @@ function gnuplot_pcm(pcm::local_env; path::AbstractString="pcm.gp", terminal=not
                   \$lattice every ::2::2 using 1:2:3:4:5:6 with vectors head filled lw 2 lc rgb 'blue' title 'c', \\
                   \$charges using 1:2:3:4 with points pt 7 ps 2 lc palette title 'point charges', \\
                   \$ion using 1:2:3 with points pt 7 ps 3 lc rgb 'purple' title '$(pcm.ion.ion)'""")
-        isnothing(output) || println(io, "unset output")
+        if !isnothing(output)
+            println(io, "unset output")
+        end
     end
     gp = Sys.which("gnuplot")
     if run && !isnothing(gp)
@@ -317,8 +323,10 @@ function gnuplot_pcm(pcm::local_env; path::AbstractString="pcm.gp", terminal=not
               "    gnuplot -persist $path          (from a shell)\n" *
               "    load '$path'                    (inside gnuplot)\n" *
               "    gnuplot_pcm(pcm; run=true)      (from Julia)"
-        isnothing(gp) && (msg *= "\ngnuplot was not found on your PATH; install it first " *
-                                 "(e.g. `brew install gnuplot` or `sudo apt install gnuplot`).")
+        if isnothing(gp)
+            msg *= "\ngnuplot was not found on your PATH; install it first " *
+                   "(e.g. `brew install gnuplot` or `sudo apt install gnuplot`)."
+        end
         @info msg
     end
     return path

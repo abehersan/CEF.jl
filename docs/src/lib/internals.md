@@ -61,9 +61,28 @@ CEF.thermal_moment
 ```@docs
 CEF.TAS_resfunc
 CEF.cef_polarizedxsection_crystal!
-CEF.calc_chi0tensor
-CEF.calc_rpapeaks
-CEF.rpa_unpolarized_neutronxsection
+```
+
+## RPA
+
+```@docs
+CEF.reverse_bond
+CEF.build_rpa_model
+CEF.input_bonds
+CEF.make_supercell
+CEF.meanfield_hamiltonian
+CEF.thermal_J
+CEF.solve_meanfield
+CEF.chi0_terms
+CEF.chi0_matrix
+CEF.exchange_fourier_cartesian
+CEF.solve_rpa
+CEF.dynamical_structure_factor
+CEF.nonzero_energy
+CEF.static_chi0_matrix
+CEF.stability_cartesian
+CEF.convolve_resolution
+CEF.sphere_directions
 ```
 
 ## Index

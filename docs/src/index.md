@@ -12,6 +12,9 @@ ion and the observables that follow from it:
 - heat capacity and magnetic entropy,
 - magnetization and static magnetic susceptibility (single crystal and powder),
 - magnetic neutron scattering cross sections (single crystal and powder).
+- dispersive crystal-field excitations ("CEF excitons") of exchange-coupled
+  ions in the random-phase approximation, with Sunny.jl for the crystal
+  structure and exchange, see [CEF excitons (RPA)](@ref).
 
 ## Installation
 

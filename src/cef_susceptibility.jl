@@ -102,8 +102,10 @@ function cef_susceptibility_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc:
     unit_factor = chi_units(units)
     Ts = colvar(dfcalc, :T, T, fname; example=example)
     fields = fieldvec(dfcalc, B, fname; example=example)
-    any(iszero, fields) && throw(ArgumentError(
-        "$fname: the field defines the susceptibility direction and must be non-zero in every row."))
+    if any(f -> norm(f) < CUTOFF, fields)
+        throw(ArgumentError(
+            "$fname: the field defines the susceptibility direction and must be non-zero in every row."))
+    end
     chi = Vector{Float64}(undef, nrow(dfcalc))
     lastfield = Float64[]; E = Float64[]; V = zeros(ComplexF64, 0, 0); proj = Matrix{ComplexF64}[]
     for i in eachindex(chi)
@@ -122,7 +124,9 @@ end
 
 
 function cef_susceptibility_crystal!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    if isempty(lfield.cefparams)
+        calc_cefparams!(lfield)
+    end
     cef_susceptibility_crystal!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end
@@ -156,7 +160,9 @@ end
 
 
 function cef_susceptibility_powder!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    if isempty(lfield.cefparams)
+        calc_cefparams!(lfield)
+    end
     cef_susceptibility_powder!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end

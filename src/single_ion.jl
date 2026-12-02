@@ -169,7 +169,9 @@ julia> spin_operators(0.5, "z")
 ```
 """
 function spin_operators(J::Real, a::String)::Matrix{ComplexF64}
-    (J >= 0 && isinteger(2J)) || throw(ArgumentError("J=$J must be a non-negative integer or half-integer"))
+    if !(J >= 0 && isinteger(2J))
+        throw(ArgumentError("J=$J must be a non-negative integer or half-integer"))
+    end
     J = Float64(J)
     mJ = -J:1:J
     # <m+1|J+|m> = sqrt(J(J+1) - m(m+1)): row m+1, column m -> subdiagonal (m ascending)
@@ -226,8 +228,12 @@ function custom_ion(ion::String, J::Real;
                     shielding_factors::AbstractVector{<:Real}=zeros(3),
                     ff_coeff_j0::AbstractVector{<:Real}=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
                     ff_coeff_j2::AbstractVector{<:Real}=zeros(7))::mag_ion
-    (J > 0 && isinteger(2J)) || throw(ArgumentError("J=$J must be a positive integer or half-integer"))
-    iszero(gj) && throw(ArgumentError("gj must be non-zero"))
+    if !(J > 0 && isinteger(2J))
+        throw(ArgumentError("J=$J must be a positive integer or half-integer"))
+    end
+    if iszero(gj)
+        throw(ArgumentError("gj must be non-zero"))
+    end
     return mag_ion(
             ion, rationalize(Int, J),
             spin_operators(J, "x"),
@@ -272,7 +278,9 @@ julia> re_hundsrules(7).J   # Gd3+ / Eu2+
 ```
 """
 function re_hundsrules(n::Integer)
-    0 <= n <= 14 || throw(ArgumentError("number of 4f electrons n=$n must be in 0:14"))
+    if !(0 <= n <= 14)
+        throw(ArgumentError("number of 4f electrons n=$n must be in 0:14"))
+    end
     S = min(n, 14 - n) // 2
     mls = [3 - mod(k - 1, 7) for k in 1:n]      # fill ml = 3, 2, ..., -3, then again
     L = abs(sum(mls; init=0))

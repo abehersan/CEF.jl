@@ -14,7 +14,9 @@ Schottky heat capacity per ion in units of ``k_B``,
 ``C/k_B = \\langle (E/k_BT)^2\\rangle - \\langle E/k_BT\\rangle^2``.
 """
 function mag_heatcap(Ep::Vector{Float64}, T::Real)::Float64
-    isapprox(T, 0.0, atol=PREC) && return 0.0
+    if isapprox(T, 0.0, atol=PREC)
+        return 0.0
+    end
     np = population_factor(Ep, T)
     heatcap = sum( ( Ep ./ (kB*T) ) .^2 .* np) - sum( Ep ./ (kB*T) .* np )^2
     return heatcap
@@ -30,7 +32,9 @@ ground state. At ``T = 0`` it is ``\\ln g_0``, the degeneracy of the ground leve
 """
 function mag_entropy(Ep::Vector{Float64}, T::Real)::Float64
     E0 = minimum(Ep)
-    isapprox(T, 0.0, atol=PREC) && return log(count(e -> e - E0 < PREC, Ep))
+    if isapprox(T, 0.0, atol=PREC)
+        return log(count(e -> e - E0 < PREC, Ep))   # ln of the ground-state degeneracy
+    end
     x = (Ep .- E0) ./ (kB*T)
     w = exp.(-x)
     Z = sum(w)
@@ -73,21 +77,23 @@ df.SM_CALC[end]         # → R ln 8 at high temperature
 function cef_entropy!(ion::mag_ion, cefparams::DataFrame, dfcalc::AbstractDataFrame;
                       B::Union{AbstractVector{<:Real},Nothing}=nothing, units::Symbol=:SI, method::Symbol=:O)::Nothing
     fname = "cef_entropy!"
-    E = _entropy_levels(ion, cefparams, dfcalc, B, method, fname)
-    _write_entropy!(dfcalc, E, hc_units(units))
+    E = entropy_levels(ion, cefparams, dfcalc, B, method, fname)
+    write_entropy!(dfcalc, E, hc_units(units))
     return nothing
 end
 
 
 function cef_entropy!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    if isempty(lfield.cefparams)
+        calc_cefparams!(lfield)
+    end
     cef_entropy!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end
 
 
 # Energy levels (meV, ground state at 0) at the single field of the table
-function _entropy_levels(ion, cefparams, dfcalc, B, method, fname)
+function entropy_levels(ion, cefparams, dfcalc, B, method, fname)
     example = "cef_table(T=range(0.1, 300, 3000))"
     require_columns(dfcalc, (:T,), fname; example=example)
     field = nrow(dfcalc) == 0 ? zeros(3) :
@@ -96,9 +102,11 @@ function _entropy_levels(ion, cefparams, dfcalc, B, method, fname)
     return E .- minimum(E)
 end
 
-function _write_entropy!(dfcalc, E, unit_factor)
+function write_entropy!(dfcalc, E, unit_factor)
     Ts = Float64.(dfcalc[!, :T])
-    any(<(0), Ts) && throw(ArgumentError("The `T` column must not contain negative temperatures."))
+    if any(t -> t < 0, Ts)
+        throw(ArgumentError("The `T` column must not contain negative temperatures."))
+    end
     dfcalc[!, :HC_CALC] = [mag_heatcap(E, t)*unit_factor for t in Ts]
     dfcalc[!, :SM_CALC] = [mag_entropy(E, t)*unit_factor for t in Ts]
     return nothing
@@ -121,16 +129,20 @@ function cef_entropy_speclevels!(ion::mag_ion, cefparams::DataFrame, dfcalc::Abs
                                  B::Union{AbstractVector{<:Real},Nothing}=nothing, levels::AbstractVector{<:Integer}=1:4,
                                  units::Symbol=:SI, method::Symbol=:O)::Nothing
     fname = "cef_entropy_speclevels!"
-    E = _entropy_levels(ion, cefparams, dfcalc, B, method, fname)
-    all(in(eachindex(E)), levels) || throw(ArgumentError("$fname: levels=$levels outside 1:$(length(E))"))
+    E = entropy_levels(ion, cefparams, dfcalc, B, method, fname)
+    if !all(l -> l in eachindex(E), levels)
+        throw(ArgumentError("$fname: levels=$levels outside 1:$(length(E))"))
+    end
     E = E[levels]
-    _write_entropy!(dfcalc, E .- minimum(E), hc_units(units))
+    write_entropy!(dfcalc, E .- minimum(E), hc_units(units))
     return nothing
 end
 
 
 function cef_entropy_speclevels!(lfield::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(lfield.cefparams) && calc_cefparams!(lfield)
+    if isempty(lfield.cefparams)
+        calc_cefparams!(lfield)
+    end
     cef_entropy_speclevels!(lfield.ion, lfield.cefparams, dfcalc; kwargs...)
     return nothing
 end

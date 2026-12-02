@@ -66,7 +66,9 @@ julia> rad2deg.((α, β, γ))
 ```
 """
 function get_euler_angles(v::Vector{<:Real})::Tuple{Float64, Float64, Float64}
-    iszero(v) && return (0.0, 0.0, 0.0)
+    if iszero(v)
+        return (0.0, 0.0, 0.0)
+    end
     vn = v / norm(v)
     alpha = atan(vn[2], vn[1])
     beta = acos(clamp(vn[3], -1.0, 1.0))
@@ -157,7 +159,9 @@ cef_hamiltonian(single_ion("Yb3+"), blm111; B = [0.0, 0.0, 1.0])
 ```
 """
 function rotate_blm(cefparams::DataFrame, alpha::Real, beta::Real, gamma::Real; method::Symbol=:O)::DataFrame
-    method in (:O, :EO) || throw(ArgumentError("method=$method must be :O or :EO"))
+    if !(method in (:O, :EO))
+        throw(ArgumentError("method=$method must be :O or :EO"))
+    end
     operator = method == :O ? stevens_O : stevens_EO
     rotated = DataFrame(B=Float64[], l=Int[], m=Int[])
     for l in sort(unique(cefparams.l))
@@ -166,7 +170,9 @@ function rotate_blm(cefparams::DataFrame, alpha::Real, beta::Real, gamma::Real; 
         ops = Dict(m => Matrix(operator(aux, l, m)) for m in -l:l)
         H = zeros(ComplexF64, 2l+1, 2l+1)
         for r in eachrow(cefparams)
-            r.l == l && (H .+= r.B .* ops[r.m])
+            if r.l == l
+                H .+= r.B .* ops[r.m]
+            end
         end
         Hrot = U' * H * U
         for m in -l:l

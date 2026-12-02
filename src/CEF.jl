@@ -16,6 +16,7 @@ using LinearAlgebra
 using StaticArrays
 using Statistics
 using Printf
+using Random
 
 const CUTOFF::Float64 = 1e-17   # for comparisons against zero
 const PREC::Float64 = 1.0e-7    # for degeneracy calculations
@@ -97,5 +98,9 @@ export get_euler_angles
 export rotate_blm
 
 include("./cef_rpa.jl")
+export rpa_model, exchange_bond, cef_system
+export rpa_chi0, exchange_fourier, rpa_susceptibility, sum_sublattices, rpa_stability
+export calc_meanfield_structure, meanfield_free_energy, meanfield_stability
+export cef_rpa_crystal!, cef_rpa_powder!
 
 end

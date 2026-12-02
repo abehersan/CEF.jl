@@ -3,7 +3,7 @@ module CEFMakieExt
 using CEF
 using Makie
 
-function CEF._plot_pcm_makie(pcm::CEF.local_env; bonds::Bool=true, lattice::Bool=true, lattice_scale=:auto,
+function CEF.plot_pcm_makie(pcm::CEF.local_env; bonds::Bool=true, lattice::Bool=true, lattice_scale=:auto,
                              labels::Bool=false, colormap=:balance, size=(720, 640),
                              azimuth=1.275pi, elevation=pi/8)
     pcs = pcm.cartesian_pointcs
@@ -60,5 +60,6 @@ function CEF._plot_pcm_makie(pcm::CEF.local_env; bonds::Bool=true, lattice::Bool
 
     return fig
 end
+
 
 end # module

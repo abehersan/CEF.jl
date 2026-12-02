@@ -21,6 +21,7 @@ makedocs(
     ),
     pages = [
         "Home" => "index.md",
+        "CEF excitons (RPA)" => "excitons.md",
         "Library" => [
             "Public API" => "lib/public.md",
             "Internals"  => "lib/internals.md",

@@ -112,9 +112,6 @@ function calc_polarizedspectrum_xtal(ion::mag_ion, Ep::Vector{Float64}, Vp::Matr
         @inbounds for j in eachindex(Ep)
             dE = -(Ep[i] - Ep[j])
             NINT = CC*abs2(ffactor*ion.gj)*np[i]*(polfactors .* sigmas[j])
-            if dE < 0.0     # detailed balance
-                NINT *= exp( -abs(dE)/(kB*T) )
-            end
             push!(NXS, [dE, NINT...])
         end
     end
@@ -135,9 +132,6 @@ function calc_neutronspectrum_xtal(ion::mag_ion, Ep::Vector{Float64}, Vp::Matrix
         @inbounds for j in eachindex(Ep)
             dE = -(Ep[i] - Ep[j])
             NINT = CC*abs2(ffactor*ion.gj)*np[i]*dot(polfactors, sigmas[j])
-            if dE < 0.0     # detailed balance
-                NINT *= exp( -abs(dE)/(kB*T) )
-            end
             push!(NXS, [dE, NINT])
         end
     end
@@ -157,9 +151,6 @@ function calc_neutronspectrum_powd(ion::mag_ion, Ep::Vector{Float64}, Vp::Matrix
         @inbounds for j in eachindex(Ep)
             dE = -(Ep[i] - Ep[j])
             NINT = CC*abs2(ffactor*ion.gj)*np[i]*(2.0/3.0)*sum(sigmas[j])
-            if dE < 0.0     # detailed balance
-                NINT *= exp( -abs(dE)/(kB*T) )
-            end
             push!(NXS, [dE, NINT])
         end
     end
@@ -180,7 +171,7 @@ end
 
 
 # Shared input handling of the single-crystal neutron routines
-function _xtal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, fname)
+function crystal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, fname)
     example = "cef_table(EN=range(-2, 10, 400), T=5.0)"
     require_columns(dfcalc, (:EN,), fname; example=example)
     temp = constvar(dfcalc, :T, T, fname; example=example)
@@ -204,7 +195,7 @@ function cef_polarizedxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfca
                                         Qcart::Vector{<:Real}, T::Union{Real,Nothing}=nothing,
                                         B::Union{AbstractVector{<:Real},Nothing}=nothing,
                                         resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
-    E, V, temp = _xtal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, "cef_polarizedxsection_crystal!")
+    E, V, temp = crystal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, "cef_polarizedxsection_crystal!")
     NINT = calc_polarizedspectrum_xtal(ion, E, V, Qcart, temp)
     EN = dfcalc.EN
     I = zeros(length(EN), 9)
@@ -224,7 +215,9 @@ end
 
 
 function cef_polarizedxsection_crystal!(pcm::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(pcm.cefparams) && calc_cefparams!(pcm)
+    if isempty(pcm.cefparams)
+        calc_cefparams!(pcm)
+    end
     cef_polarizedxsection_crystal!(pcm.ion, pcm.cefparams, dfcalc; kwargs...)
     return nothing
 end
@@ -243,6 +236,9 @@ written to a new column `I_CALC` (barn sr⁻¹ meV⁻¹ per ion):
 \\sum_{pp'} n_p\\,\\langle p|J_\\alpha|p'\\rangle\\langle p'|J_\\beta|p\\rangle\\,
 R(E, E_{p'}-E_p).
 ```
+The population ``n_p`` of the initial level already contains detailed balance:
+an energy-gain line (``E<0``) is weaker than its energy-loss partner by
+``e^{-|E|/k_BT}``.
 
 # Inputs
 - Column `EN`: energy transfer (meV), required.
@@ -263,7 +259,7 @@ function cef_neutronxsection_crystal!(ion::mag_ion, cefparams::DataFrame, dfcalc
                                       Qcart::Vector{<:Real}, T::Union{Real,Nothing}=nothing,
                                       B::Union{AbstractVector{<:Real},Nothing}=nothing,
                                       resfunc::Function=TAS_resfunc, method::Symbol=:EO)::Nothing
-    E, V, temp = _xtal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, "cef_neutronxsection_crystal!")
+    E, V, temp = crystal_neutron_inputs(ion, cefparams, dfcalc, T, B, method, "cef_neutronxsection_crystal!")
     NINT = calc_neutronspectrum_xtal(ion, E, V, Qcart, temp)
     dfcalc[!, :I_CALC] = round.(simulate_Escan(NINT, dfcalc.EN, resfunc), digits=SDIG)
     return nothing
@@ -271,7 +267,9 @@ end
 
 
 function cef_neutronxsection_crystal!(pcm::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(pcm.cefparams) && calc_cefparams!(pcm)
+    if isempty(pcm.cefparams)
+        calc_cefparams!(pcm)
+    end
     cef_neutronxsection_crystal!(pcm.ion, pcm.cefparams, dfcalc; kwargs...)
     return nothing
 end
@@ -322,7 +320,9 @@ end
 
 
 function cef_neutronxsection_powder!(pcm::local_env, dfcalc::AbstractDataFrame; kwargs...)::Nothing
-    isempty(pcm.cefparams) && calc_cefparams!(pcm)
+    if isempty(pcm.cefparams)
+        calc_cefparams!(pcm)
+    end
     cef_neutronxsection_powder!(pcm.ion, pcm.cefparams, dfcalc; kwargs...)
     return nothing
 end

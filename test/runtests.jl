@@ -404,6 +404,230 @@ end
         @test_throws "needs a single field" cef_entropy!(yb, blm, cef_table(T=[1.0, 2.0], B=[0.0, 1.0], direction=[0, 0, 1]))
     end
 
+    @testset "RPA: CEF excitons" begin
+        # Singlet ground state |0⟩ and doublet |±1⟩ at D (J = 1, H = D Jz²) on a chain:
+        # transverse exciton ω(h)² = D² + 2D·𝒥(h), 𝒥(h) = 2J cos 2πh
+        toy = custom_ion("toy", 1)
+        D, J = 1.0, 0.1
+        chain = rpa_model(toy, Matrix(1.0I, 3, 3), [[0, 0, 0]], [D * toy.Jz^2],
+                          [exchange_bond(1, 1, [1, 0, 0], J)]; T=0.05, epsilon=1e-3)
+        @test real(exchange_fourier(chain, [0, 0, 0])) ≈ 2J * I(3)
+        @test exchange_fourier(chain, [0.3, 0.1, 0.2]) ≈ exchange_fourier(chain, [0.3, 0.1, 0.2])'
+        for h in (0.0, 0.2, 0.5)
+            Es = range(0.5, 1.5, 20001)
+            peak = Es[argmax([imag(rpa_susceptibility(chain, [h, 0, 0], E)[1, 1]) for E in Es])]
+            @test peak ≈ sqrt(D^2 + 4D * J * cos(2pi * h)) atol = 1e-4
+            @test maximum(abs(imag(rpa_susceptibility(chain, [h, 0, 0], E)[3, 3])) for E in Es[1:500:end]) < 1e-12
+        end
+        @test length(rpa_chi0(chain, 0.3)) == 1
+        # Stability: 1 + χ⁰(0)𝒥(Q) with χ⁰_xx(0) = 2/D → λ_min = 1 + (2/D)·2J cos 2πh (minimum at h = 1/2)
+        @test rpa_stability(chain, [0.5, 0, 0]) ≈ 1 - 4J / D rtol = 1e-6
+        @test rpa_stability(chain, [0.0, 0, 0]) ≈ 1.0 rtol = 1e-6          # zz channel: χ⁰_zz(0) = 0
+        unstable = rpa_model(toy, Matrix(1.0I, 3, 3), [[0, 0, 0]], [D * toy.Jz^2],
+                             [exchange_bond(1, 1, [1, 0, 0], 0.3)]; T=0.05, epsilon=1e-3)
+        @test rpa_stability(unstable, [0.5, 0, 0]) ≈ 1 - 1.2 rtol = 1e-6
+        @test_logs (:warn, r"unstable in RPA") match_mode=:any cef_rpa_crystal!(unstable, cef_table(HKL=[0.5, 0, 0], EN=[0.5]))
+        @test_logs min_level=Base.CoreLogging.Warn cef_rpa_crystal!(chain, cef_table(HKL=[0.5, 0, 0], EN=[0.5]))
+
+        # The same lattice described by a doubled cell gives the same χ(Q,ω) per ion
+        H = 1.0 * toy.Jz^2 + 0.2 * (toy.Jx^2 - toy.Jy^2)
+        Jx = [0.08 0.01 0; 0.01 0.05 0; 0 0 0.03]
+        B = [0.5, 0.2, 1.0]
+        prim = rpa_model(toy, Matrix(2.0I, 3, 3), [[0, 0, 0]], [H],
+                         [exchange_bond(1, 1, [1, 0, 0], Jx), exchange_bond(1, 1, [0, 1, 0], 0.04)];
+                         T=3.0, epsilon=0.02, fields=[B])
+        dbl = rpa_model(toy, Matrix(Diagonal([4.0, 2.0, 2.0])), [[0, 0, 0], [0.5, 0, 0]], [H, H],
+                        [exchange_bond(1, 2, [0, 0, 0], Jx), exchange_bond(2, 1, [1, 0, 0], Jx),
+                         exchange_bond(1, 1, [0, 1, 0], 0.04), exchange_bond(2, 2, [0, 1, 0], 0.04)];
+                        T=3.0, epsilon=0.02, fields=[B, B])
+        @test dbl.moments[1] ≈ prim.moments[1] && dbl.moments[2] ≈ prim.moments[1]
+        for q in ([0.13, 0.27, 0.0], [0.5, 0.5, 0.0], [0.71, 0.0, 0.3]), E in (-0.4, 0.0, 0.9, 1.3)
+            @test sum_sublattices(rpa_susceptibility(prim, q, E)) ≈ sum_sublattices(rpa_susceptibility(dbl, [2q[1], q[2], q[3]], E))
+        end
+        χfull = rpa_susceptibility(dbl, [0.1, 0, 0], 0.5)
+        @test size(χfull) == (6, 6)
+        X0 = CEF.chi0_matrix(dbl, 0.5); JQ = exchange_fourier(dbl, [0.1, 0, 0])
+        @test (I + X0 * JQ) * χfull ≈ X0                         # the RPA equation itself
+        d1 = cef_table(HKL=[0.13, 0.27, 0.0], EN=range(-1, 2, 61))
+        d2 = cef_table(HKL=[0.26, 0.27, 0.0], EN=range(-1, 2, 61))
+        cef_rpa_crystal!(prim, d1; components=true)
+        cef_rpa_crystal!(dbl, d2; components=true)
+        @test d1.I_CALC ≈ d2.I_CALC && d1.Sxy_CALC ≈ d2.Sxy_CALC
+        @test d1.Syx_CALC ≈ conj.(d1.Sxy_CALC)
+        @test all(>(0), d1.I_CALC) && all(>(0), d1.Sxx_CALC)
+
+        # Mean field: the induced moment is the single-ion moment in B - 𝒥(0)⟨J⟩/(g μB)
+        yb = single_ion("Yb3+")
+        blm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5, "B60" => 6.412e-7, "B66" => -8.324e-6))
+        Hyb = Matrix(cef_hamiltonian(yb, blm))
+        mf = rpa_model(yb, Matrix(4.0I, 3, 3), [[0, 0, 0]], [Hyb], [exchange_bond(1, 1, [0, 0, 1], 0.02)];
+                       T=2.0, fields=[[0, 0, 3.0]])
+        mz = mf.moments[1][3]
+        Beff = 3.0 - 2 * 0.02 * mz / (yb.gj * CEF.muB)
+        dm = cef_table(B=Beff, direction=[0, 0, 1], T=2.0)
+        cef_magneticmoment_crystal!(yb, blm, dm)
+        @test yb.gj * mz ≈ dm.M_CALC[1] rtol = 1e-6
+        @test mf.moments[1][1:2] ≈ [0, 0] atol = 1e-10
+
+        # Mean-field magnetic structures
+        lat1 = Matrix(1.0I, 3, 3)
+        s12 = custom_ion("s12", 1//2; gj=2.0)
+        # S = 1/2 ferromagnetic chain (J = -1 meV, z = 2): T_c = z|J|S(S+1)/3k_B = 5.80 K
+        fm = rpa_model(s12, lat1, [[0, 0, 0]], [zeros(2, 2)], [exchange_bond(1, 1, [1, 0, 0], -1.0)]; T=2.0)
+        rfm = calc_meanfield_structure(fm, [0, 0, 0], 2.0)
+        mfm = norm(rfm.moments[1])
+        @test mfm ≈ 0.5 * tanh(2 * mfm / (2 * CEF.kB * 2.0)) rtol = 1e-6       # m = S tanh(z|J|m / 2k_BT)
+        @test rfm.stability >= -CEF.PREC
+        @test rfm.free_energy < meanfield_free_energy(fm)                      # below the paramagnet
+        @test rfm.solutions[end].stability < 0                                 # the paramagnetic start is unstable
+        @test norm(calc_meanfield_structure(fm, [0, 0, 0], 10.0).moments[1]) < 1e-6
+        # S = 1/2 antiferromagnetic chain: no stable state in one cell, Néel state in a doubled cell
+        afm = rpa_model(s12, lat1, [[0, 0, 0]], [zeros(2, 2)], [exchange_bond(1, 1, [1, 0, 0], 1.0)];
+                        T=0.05, epsilon=0.002)
+        @test rpa_stability(afm, [0.5, 0, 0]) < 0
+        @test_logs (:warn, r"no stable mean-field solution") calc_meanfield_structure(afm, [0, 0, 0], 0.05; ntrials=3)
+        rafm = calc_meanfield_structure(afm, [0, 0, 0], 0.05; supercell=[2, 1, 1])
+        @test rafm.moments[1] ≈ -rafm.moments[2]
+        @test norm(rafm.moments[1]) ≈ 0.5 rtol = 1e-6
+        @test rafm.stability >= -CEF.PREC
+        @test length(rafm.model.positions) == 2 && rafm.model.latvecs ≈ Diagonal([2.0, 1.0, 1.0])
+        @test real(sum_sublattices(exchange_fourier(rafm.model, [0, 0, 0]))) ≈ 2 * 1.0 * I(3)   # z J per ion
+        # its RPA spectrum at low T is the linear spin wave ω = 2JS|sin 2πh| (h in the original cell)
+        for h in (0.1, 0.25)
+            Es = range(0.05, 1.5, 2901)
+            absorptive = [real(tr((c -> (c - c') / 2im)(sum_sublattices(rpa_susceptibility(rafm.model, [2h, 0, 0], E)))))
+                          for E in Es]
+            @test Es[argmax(absorptive)] ≈ abs(sin(2pi * h)) atol = 1e-3
+        end
+        # Singlet ground state (J = 1, H = D Jz²): induced-moment order only for |J| > D/4
+        for (Jex, ordered) in ((-0.2, false), (-0.3, true))
+            singlet = rpa_model(toy, lat1, [[0, 0, 0]], [1.0 * toy.Jz^2], [exchange_bond(1, 1, [1, 0, 0], Jex)]; T=0.05)
+            rs = calc_meanfield_structure(singlet, [0, 0, 0], 0.05)
+            @test (norm(rs.moments[1]) > 0.1) == ordered
+            @test abs(rs.moments[1][3]) < 1e-8                                  # moment in the xy plane
+            @test rs.stability >= -CEF.PREC
+        end
+        @test_throws ArgumentError calc_meanfield_structure(fm, [0, 0], 1.0)
+        @test_throws ArgumentError calc_meanfield_structure(fm, [0, 0, 0], 1.0; supercell=[0, 1, 1])
+
+        # Without exchange: single-ion spectrum, including detailed balance (E < 0)
+        width = 0.002
+        free = rpa_model(yb, Matrix(5.0I, 3, 3), [[0, 0, 0]], [Hyb], exchange_bond[]; T=50.0, epsilon=width)
+        q = [0.3, 0.1, 0.7]
+        EN = collect(-8:width/5:8)
+        dr = cef_table(HKL=q, EN=EN)
+        cef_rpa_crystal!(free, dr)
+        ds = cef_table(EN=EN, T=50.0)
+        cef_neutronxsection_crystal!(yb, blm, ds; Qcart=collect(free.recipvecs * q), method=:O,
+                                     resfunc=(E, E0) -> lorentz(x=E, mu=E0, A=1.0, gamma=width))
+        for c in (-6.7, 0.0, 6.7)                        # 6.7 meV: transition between excited doublets
+            w = findall(e -> abs(e - c) < 0.5, EN)
+            @test sum(dr.I_CALC[w]) ≈ sum(ds.I_CALC[w]) rtol = 0.01
+        end
+        Δ = free.levels[1][5] - free.levels[1][3]
+        wp = findall(e -> abs(e - Δ) < 0.5, EN)
+        wm = findall(e -> abs(e + Δ) < 0.5, EN)
+        @test sum(ds.I_CALC[wm]) / sum(ds.I_CALC[wp]) ≈ exp(-Δ / (CEF.kB * 50.0)) rtol = 0.01
+
+        # Quasi-elastic line of a free J = 1 ion: S(ω→0) = J(J+1)/(3π epsilon_el), from either side of 0
+        para = rpa_model(toy, Matrix(2.0I, 3, 3), [[0, 0, 0]], [zeros(3, 3)], exchange_bond[]; T=5.0, epsilon=0.01)
+        for E in (0.0, 1e-16, -1e-16)
+            ω = CEF.nonzero_energy(E)
+            Sab = CEF.dynamical_structure_factor(rpa_susceptibility(para, [0.1, 0, 0], ω), ω, 5.0)
+            @test real(Sab[1, 1]) ≈ 2 / (3pi * 0.01) rtol = 1e-4
+        end
+        # sum rule ∫ Σα Sαα dω = J(J+1) for a paramagnet
+        sr = rpa_model(toy, Matrix(2.0I, 3, 3), [[0, 0, 0]], [H], exchange_bond[]; T=3.0, epsilon=1e-3)
+        Es = range(-6, 6, 60001)
+        total = 0.0
+        for E in Es
+            ω = CEF.nonzero_energy(E)
+            Sab = CEF.dynamical_structure_factor(rpa_susceptibility(sr, [0.1, 0, 0], ω), ω, 3.0)
+            total += real(tr(Sab)) * step(Es)
+        end
+        @test total ≈ 2.0 rtol = 2e-3
+
+        # Powder average without exchange → (2/3) Tr S
+        dp = cef_table(Q=1.0, EN=[-0.9, 0.3, 1.1])
+        cef_rpa_powder!(sr, dp; npoints=2000)
+        q1 = [1 / (2pi / 2), 0, 0]                       # |Q| = 1 Å⁻¹ for a = 2 Å
+        tr23 = map(dp.EN) do E
+            Sab = CEF.dynamical_structure_factor(rpa_susceptibility(sr, q1, E), E, 3.0)
+            CEF.CC * (toy.gj * dipolar_formfactor(toy, 1.0))^2 * (2/3) * real(tr(Sab))
+        end
+        @test dp.I_CALC ≈ tr23 rtol = 1e-3
+
+        # Resolution convolution conserves the integrated intensity
+        dc = cef_table(HKL=[0.2, 0, 0], EN=range(-3, 4, 1401))
+        dn = copy(dc)
+        cef_rpa_crystal!(prim, dn)
+        cef_rpa_crystal!(prim, dc; resfunc=(E, Epeak) -> CEF.TAS_resfunc(E, Epeak, x -> 0.2 / (2sqrt(2log(2)))))
+        @test sum(dc.I_CALC) ≈ sum(dn.I_CALC) rtol = 1e-2
+        @test maximum(dc.I_CALC) < maximum(dn.I_CALC)
+
+        # The resolution kernel may depend on the energy transfer (TAS_resfunc with σ(E))
+        dw = copy(dn)
+        cef_rpa_crystal!(prim, dw; resfunc=(E, Epeak) -> CEF.TAS_resfunc(E, Epeak, x -> 0.05 + 0.05 * abs(x)))
+        @test sum(dw.I_CALC) ≈ sum(dn.I_CALC) rtol = 2e-2
+        @test !(dw.I_CALC ≈ dc.I_CALC)
+
+        # Input checks
+        @test_throws "needs the DataFrame column(s) `H`, `K`, `L`" cef_rpa_crystal!(chain, cef_table(EN=0:1))
+        @test_throws "needs the DataFrame column(s) `Q`" cef_rpa_powder!(chain, cef_table(EN=0:1))
+        @test_throws "temperature is a property of the model" cef_rpa_crystal!(chain, cef_table(HKL=[0, 0, 0], EN=0:1, T=7.0))
+        @test_throws ArgumentError rpa_model(toy, Matrix(1.0I, 3, 3), [[0, 0, 0]], [H], exchange_bond[]; T=0.0)
+        @test_throws ArgumentError rpa_model(toy, Matrix(1.0I, 3, 3), [[0, 0, 0]], [H], [exchange_bond(1, 1, [0, 0, 0], 1.0)]; T=1.0)
+        @test_throws ArgumentError rpa_model(toy, Matrix(1.0I, 3, 3), [[0, 0, 0]], [H], [exchange_bond(1, 2, [0, 0, 0], 1.0)]; T=1.0)
+        if isnothing(Base.get_extension(CEF, :CEFSunnyExt))
+            @test_throws "using Sunny" cef_system(nothing, toy, blm)
+        end
+    end
+
+    if !isnothing(Base.find_package("Sunny"))
+        @eval import Sunny
+        @testset "RPA with Sunny.jl" begin
+            er = single_ion("Er3+")
+            # Sunny's basis is m = J…-J: reversing it gives the CEF.jl operators
+            Ss = Sunny.spin_matrices(er.J)
+            @test all(Matrix(Ss[k])[end:-1:1, end:-1:1] ≈ op for (k, op) in enumerate((er.Jx, er.Jy, er.Jz)))
+
+            cryst = Sunny.Crystal(Sunny.lattice_vectors(10.0, 10.0, 10.0, 90, 90, 90), [[1/8, 1/8, 1/8]], 227;
+                                  types=["Er3"])
+            blm = blm_dframe(Dict("B40" => -1e-3, "B44" => -5e-3, "B60" => 1e-5, "B64" => -21e-5))
+            sys = cef_system(cryst, er, blm)
+            Sunny.set_exchange!(sys, 0.01, Sunny.Bond(2, 3, [0, 0, 0]))
+            model = rpa_model(sys, er; T=2.0, epsilon=0.02)
+            E0 = eigvals(cef_hamiltonian(er, blm)); E0 .-= minimum(E0)
+            @test length(model.positions) == 8
+            @test all(l -> l ≈ E0, model.levels)
+            JQ = exchange_fourier(model, [0, 0, 0])
+            @test all(s -> real(sum(JQ[3s-2, 1:3:end])) ≈ 0.04, 1:8)       # diamond lattice: z = 4
+            @test_throws "Symmetry-violating" cef_system(cryst, er, blm_dframe(Dict("B20" => 0.1)))
+
+            # A Sunny model equals the same model built by hand
+            ybion = single_ion("Yb3+")
+            ybblm = blm_dframe(Dict("B20" => 0.5622, "B40" => 1.6087e-5))
+            tet = Sunny.Crystal(Sunny.lattice_vectors(4.0, 4.0, 6.0, 90, 90, 90), [[0, 0, 0]], 123)
+            sys2 = cef_system(tet, ybion, ybblm)
+            Sunny.set_exchange!(sys2, 0.03, Sunny.Bond(1, 1, [1, 0, 0]))
+            Sunny.set_field!(sys2, [0.0, 0.0, 2.0] * Sunny.Units(:meV, :angstrom).T)
+            m1 = rpa_model(sys2, ybion; T=3.0, epsilon=0.05)
+            m2 = rpa_model(ybion, Matrix(Diagonal([4.0, 4.0, 6.0])), [[0, 0, 0]],
+                           [Matrix(cef_hamiltonian(ybion, ybblm))],
+                           [exchange_bond(1, 1, [1, 0, 0], 0.03), exchange_bond(1, 1, [0, 1, 0], 0.03)];
+                           T=3.0, epsilon=0.05, fields=[[0, 0, 2.0]])
+            @test m1.moments[1] ≈ m2.moments[1]
+            @test m1.moments[1][3] > 0                                   # moment along the field
+            for q in ([0.1, 0.2, 0.3], [0.5, 0, 0]), E in (-1.0, 0.0, 2.0)
+                @test rpa_susceptibility(m1, q, E) ≈ rpa_susceptibility(m2, q, E)
+            end
+            # Spin or g-factor inconsistent with the ion are rejected
+            sysbad = Sunny.System(tet, [1 => Sunny.Moment(s=7/2, g=2.0)], :SUN)
+            @test_throws "g_J" rpa_model(sysbad, ybion; T=1.0)
+            @test_throws ":SUN mode" rpa_model(Sunny.System(tet, [1 => Sunny.Moment(s=7/2, g=8/7)], :dipole), ybion; T=1.0)
+        end
+    end
+
     @testset "Point-charge model plotting" begin
         yb = single_ion("Yb3+")
         pcm = make_pcm(yb, [4, 4, 6, 90, 90, 120], [[0.3, 0, 0, -2.0], [0, 0.3, 0, -2.0], [0, 0, 0.4, 1.0]])
